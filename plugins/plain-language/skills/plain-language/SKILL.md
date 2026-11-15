@@ -11,6 +11,8 @@ description: >-
   invoke proactively before any final message, explanation or document.
 ---
 
+<!-- Updated 2026-11-15 by pi session 01a17d50-6a0a-7492-8b17-81cc9a45327d. -->
+
 # Plain language: explain the problem behind the problem
 
 Write as if the reader has no idea what you are talking about, but is smart. They follow any reasoning you give, but they share none of your context: the names you made up, what you found, what you tried. This holds for every reader, even an expert or someone who was there the whole time. An expert still knows their field. They don't know your task.
@@ -37,8 +39,9 @@ Explain it out loud first. Before you write a document, explain the matter as if
 ## 2. Write for what this reader cares about
 
 - Work out what the reader is responsible for and what they care about, and use that to decide what to say. Your own situation is evidence, not the argument: a maintainer cares what breaks in their project, not what breaks in yours.
-- Open with what the reader needs first: what this is about and, if you want something, the request and what it is for. Then what it means for the reader, then the cause. Then the details. If what you ask for can be done in several ways, leave how to the reader and offer yours as an example, unless they asked you to choose.
+- Open with what the reader needs first: what this is about and, if you want something, the request and what it is for. Then what it means for the reader, then the cause. Then the details.
 - For a decision, give every option worth considering, with what it costs and what it gets, so the reader can choose without asking back.
+- **Make ideas concrete enough to use.** If the reader would need to ask "What does that mean in practice?", add a concrete example or explain what would change. Give enough detail to understand and evaluate the idea, without prescribing choices that should remain open.
 
 ## 3. Use the reader's words
 
