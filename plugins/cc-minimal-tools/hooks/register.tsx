@@ -1,8 +1,9 @@
-// cc-minimal-tools 0.4.3: written by Claude Code session 7324203b, 2026-11-28
+// cc-minimal-tools 0.4.4: written by Claude Code session 7324203b, 2026-11-28
 // Every main-loop turn is one line: "▸ 12 tool calls so far · ran 9 commands, …"
 // while it runs, with only the call that is running drawn under it, and
 // "▸ 23 tool calls · edited 3 files, …" once it ends. The line sits on the
-// row of the turn's first call; every other tool row of the turn is hidden.
+// row of the turn's newest call, so it follows the work down the transcript;
+// every other tool row of the turn is hidden.
 // Clicking the line opens the turn as Claude Code draws it; ctrl+o shows all.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderInput } from 'claude-code'
@@ -63,10 +64,10 @@ export const summarize = (calls: readonly Call[], running: boolean): string => {
 function viewOf(turn: TurnLog, running: boolean): TurnEnd | null {
   const counted = turn.calls.filter(c => !WRAPPERS.has(c.tool))
   const foldable = counted.filter(c => !isKept(c.tool))
-  const first = foldable[0]
-  if (!first) return null
+  const last = foldable.at(-1)
+  if (!last) return null
   return {
-    anchor: first.id,
+    anchor: last.id,
     summary: summarize(counted, running),
     newest: running ? (foldable.at(-1)?.id ?? null) : null,
     done: !running,
@@ -161,11 +162,10 @@ async function liveRow($: EngineInterface, e: RenderInput<'ToolUse' | 'ToolGroup
   const detail = call?.tool === 'Bash' ? (call.cmd && '$ ' + call.cmd) : call?.path && tilde(call.path)
   if (!call || !verb || !detail) return null
   const room = (e.viewport?.columns ?? 120) - 6
-  const what = call.tool === 'Bash' ? 'command' : 'file'
   const { Box, Text } = $.ui.resolve(e)
   return (
     <Box flexDirection="column" marginTop={1}>
-      <Text><Text color="inactive">⏺ </Text>{verb} 1 {what}…</Text>
+      <Text><Text color="inactive">⏺ </Text>{verb}…</Text>
       <Text>  ⎿  {call.tool === 'Bash' ? oneLine(detail, room) : fit(detail, room)}</Text>
     </Box>
   )
@@ -240,16 +240,32 @@ export const register: Register = on => {
     for (const c of e.props.calls) if (!f) f = await foldOf($, c.tool_use_id)
     // The live group of a running Code Mode script: only its wrapper so far.
     const onlyWrappers = e.props.calls.every(c => WRAPPERS.has(c.tool))
-    if (!f && e.props.isActive && onlyWrappers) return (await liveRow($, e)) ?? next(e)
+    if (!f && e.props.isActive && onlyWrappers) {
+      // A script that just started and made no call yet that the turn knows:
+      // still the newest work, so it carries the turn line too.
+      const live = (await liveRow($, e)) ?? (await next(e))
+      const turnId = (await read($, current))?.turnId
+      const view = turnId ? (await $.state.get({ ...turnEnd, id: turnId })).value : undefined
+      if (!turnId || !view) return live
+      const { value: open = false } = await $.state.get({ ...isOpen, id: turnId })
+      const { Box } = $.ui.resolve(e)
+      return (
+        <Box flexDirection="column" marginTop={1}>
+          {line($, e, { turnId, view, open })}
+          {live}
+        </Box>
+      )
+    }
     if (!f) return next(e)
     const { Box } = $.ui.resolve(e)
     const view = f.view
-    const isAnchor = e.props.calls.some(c => c.tool_use_id === view.anchor)
+    // A live group whose last entry is a running Code Mode script is the newest
+    // work too: it shows the script's live display and carries the line (its
+    // calls are listed only once the script has finished).
+    const isLiveScript = e.props.isActive && WRAPPERS.has(e.props.calls.at(-1)?.tool ?? '')
+    const isAnchor = isLiveScript || e.props.calls.some(c => c.tool_use_id === view.anchor)
     // An open turn shows its groups unfolded: a group Claude Code draws folded
     // takes the click on its rows, so the turn line could not close it again.
-    // A live group whose last entry is a Code Mode script still running: its
-    // line is the script's live display, so it is never hidden.
-    const isLiveScript = e.props.isActive && WRAPPERS.has(e.props.calls.at(-1)?.tool ?? '')
     const drawn = f.open
       ? await next({ ...e, props: { ...e.props, isExpanded: true } })
       : isLiveScript
