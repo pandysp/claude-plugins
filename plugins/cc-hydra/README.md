@@ -1,4 +1,4 @@
-<!-- Written by Claude Code session 55072545, 2026-11-28 -->
+<!-- Written by Claude Code session 55072545, 2026-11-28; test count updated after review fixes -->
 # cc-hydra
 
 A Claude Code mod that adds heads to a session, after the pi extension [pi-hydra](https://github.com/pandysp/pi-hydra). A head is a helper with one job, such as security or quality. It reads the main assistant's conversation while the work goes on and sends a short message when it finds something. The main assistant gets that message before its next model request.
@@ -111,7 +111,7 @@ Several heads that are always on add up: each one checks after almost every step
 
 ```bash
 claude --plugin-dir plugins/cc-hydra      # saving a file reloads the mod
-claude plugin test plugins/cc-hydra       # 12 tests against a mocked engine
+claude plugin test plugins/cc-hydra       # 16 tests against a mocked engine
 claude plugin validate plugins/cc-hydra
 ```
 

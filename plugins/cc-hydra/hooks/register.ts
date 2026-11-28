@@ -1,4 +1,4 @@
-// cc-hydra: Written by Claude Code session 55072545, 2026-11-28
+// cc-hydra: Written by Claude Code session 55072545, 2026-11-28; review fixes 2026-11-28
 // Extra heads for Claude Code, after pi-hydra. Each active head checks the
 // main assistant's work from the main thread's own prompt cache:
 // - a head without tools forks the main thread's last request
@@ -23,7 +23,7 @@
 import type { Register } from 'claude-code'
 import {
   actPrompt, cacheShare, judgePrompt, mergeHeads, MESSAGE_PREFIX, parseDecision, parseHeadFile, parseHeadSet,
-  parseToolInput, sumUsage, TOOL_DESCRIPTION, TOOL_SCHEMA, toolAllowed,
+  parseToolInput, sumUsage, TOOL_DESCRIPTION, TOOL_SCHEMA, toolAllowed, toolNamed,
 } from './core'
 import type { Delivered, Entry, Head, HeadFileResult, Usage } from './core'
 
@@ -40,7 +40,9 @@ const REPORT_TIMEOUT_MS = 15 * 60 * 1000
 type Snapshot = { kind: 'mid' | 'end'; turnId: string }
 type Lane = { running: boolean; waiting: Snapshot | null }
 type Outcome = 'steer' | 'noop' | 'failed' | 'skipped' | 'aborted'
-type Result = { outcome: Outcome; detail?: string; usage?: Usage; steer?: string; done?: boolean }
+// off: the head cannot check in this session and goes off, with a notice
+// for the main assistant when there is one to give.
+type Result = { outcome: Outcome; detail?: string; usage?: Usage; steer?: string; done?: boolean; off?: { notice?: string } }
 type Check = { head: string; kind: Snapshot['kind']; at: number; ms: number; outcome: Outcome; detail?: string; usage?: Usage; acting?: true }
 type Saved = { active: Entry[]; checks: Check[]; at: number }
 type Report = { status: string; text: string }
@@ -51,6 +53,9 @@ const armed = new Set<string>()
 const lanes = new Map<string, Lane>()
 let mainTurn: string | null = null
 let wakes = 0
+// A wake prompt is on its way and its turn has not started yet: later
+// messages ride along with it instead of starting a turn each.
+let waking = false
 // The user cancelled the last turn: no head may start a new one until they prompt again.
 let cancelled = false
 // What the main thread's newest step added to the conversation, in tokens.
@@ -62,6 +67,14 @@ let checks: Check[] = []
 let sessionId = ''
 const told = new Set<string>()
 const agents = new Map<string, { head: Head; usage: Usage[]; done: (r: Report) => void }>()
+// Head spawns that have not answered with their agent id yet: a subagent's
+// first tool call or report can come before, and must wait to be recognised.
+const spawning = new Set<Promise<unknown>>()
+async function agentOf(id: string | undefined) {
+  if (id === undefined) return undefined
+  if (!agents.has(id) && spawning.size) await Promise.all(spawning)
+  return agents.get(id)
+}
 
 const headOf = (entry: Entry): Head | undefined => entry.inline ?? heads.get(entry.name)
 const entryOf = (name: string): Entry | undefined => active.find(e => e.name === name)
@@ -135,7 +148,7 @@ function schedule($: any, snap: Snapshot, names: string[]): void {
     const lane = lanes.get(name) ?? { running: false, waiting: null }
     lanes.set(name, lane)
     if (lane.running) lane.waiting = snap
-    else void run($, name, snap)
+    else void run($, name, snap).catch(err => $.ui.log(`${name}: check stopped: ${String(err)}`))
   }
 }
 
@@ -159,6 +172,7 @@ async function run($: any, name: string, first: Snapshot): Promise<void> {
     }
   } finally {
     lane.running = false
+    lane.waiting = null
   }
 }
 
@@ -175,7 +189,11 @@ async function check($: any, entry: Entry, head: Head, kind: Snapshot['kind']): 
   checks.push({ head: head.name, kind, at: t0, ms: Date.now() - t0, outcome: r.outcome, detail: r.detail ?? r.steer, usage: r.usage, ...(acting && { acting: true as const }) })
   if (r.outcome === 'failed') $.ui.log(`${head.name}: check failed: ${r.detail}`)
   if (r.steer) await deliver($, head.name, r.steer)
-  if (entry.lifetime === 'once') {
+  if (r.off) {
+    active = active.filter(e => e.name !== head.name)
+    const said = r.off.notice ?? (entry.lifetime === 'once' ? `its one-off check failed (${r.detail}).` : undefined)
+    if (said) await notice($, head.name, said)
+  } else if (entry.lifetime === 'once') {
     active = active.filter(e => e !== entry)
     if (!r.steer) await notice($, head.name, {
       noop: 'its one-off check found nothing to report.',
@@ -207,32 +225,43 @@ async function judge($: any, head: Head, context: Parameters<typeof judgePrompt>
 async function act($: any, head: Head, context: Parameters<typeof actPrompt>[1], endsWhen: string | undefined): Promise<Result> {
   if (head.tools) {
     const have = ((await $.tool.list()) as { name: string }[]).map(t => t.name)
-    const missing = head.tools.filter(t => !have.some(n => toolAllowed([t], n)))
+    // In Code Mode the tools live inside REPL scripts, not in this list.
+    const codeMode = have.some(n => n.toLowerCase() === 'repl')
+    const missing = codeMode ? [] : head.tools.filter(t => !have.some(n => toolNamed(t, n)))
     if (missing.length) {
-      active = active.filter(e => e.name !== head.name)
-      await notice($, head.name, `turned off: the main assistant has no ${missing.join(', ')} tool.`)
-      return { outcome: 'failed', detail: `the main assistant has no ${missing.join(', ')}; the head is off` }
+      return { outcome: 'failed', detail: `the main assistant has no ${missing.join(', ')}; the head is off`, off: { notice: `turned off: the main assistant has no ${missing.join(', ')} tool.` } }
     }
   }
   const usage: Usage[] = []
   let done!: (r: Report) => void
   const report = new Promise<Report>(resolve => { done = resolve })
-  const spawned = await $.agent.spawn({ subagentType: 'fork', description: `cc-hydra ${head.name}`, prompt: actPrompt(head, context, endsWhen) })
+  // The agent is known (agents) before the spawn counts as answered, so the
+  // tool guard and the report hand-off never miss its first call.
+  const starting = (async () => {
+    const s = await $.agent.spawn({ subagentType: 'fork', description: `cc-hydra ${head.name}`, prompt: actPrompt(head, context, endsWhen) })
+    if (s && typeof s === 'object' && 'agentId' in s && s.agentId) agents.set(s.agentId, { head, usage, done })
+    return s
+  })()
+  spawning.add(starting)
+  let spawned: Awaited<typeof starting>
+  try { spawned = await starting } finally { spawning.delete(starting) }
   if (!spawned || typeof spawned !== 'object' || !('agentId' in spawned) || !spawned.agentId) {
     const why = String((spawned as { deny?: unknown })?.deny ?? 'no agent id')
     // Fork subagents are off in this session: every later check would fail
     // the same way, so the head goes off once, saying how to turn them on.
     if (/type 'fork' not found/i.test(why)) {
-      active = active.filter(e => e.name !== head.name)
-      return { outcome: 'failed', detail: `a head with tools runs as a fork subagent, and this session has none: set CLAUDE_CODE_FORK_SUBAGENT=1 and start a new session. ${head.name} is off` }
+      return { outcome: 'failed', detail: `a head with tools runs as a fork subagent, and this session has none: set CLAUDE_CODE_FORK_SUBAGENT=1 and start a new session. ${head.name} is off`, off: {} }
     }
     return { outcome: 'failed', detail: `the head's subagent did not start: ${why}` }
   }
-  agents.set(spawned.agentId, { head, usage, done })
-  const timeout = $.clock.sleep(REPORT_TIMEOUT_MS).then(() => ({ status: 'timeout', text: '' }))
+  // The agent stays in agents until its report arrives (agent.report removes
+  // it): after a timeout it may still run, and its tools stay limited and its
+  // late report stays the mod's.
+  const stop = new AbortController()
+  const timeout = $.clock.sleep(REPORT_TIMEOUT_MS, { signal: stop.signal }).then(() => ({ status: 'timeout', text: '' }), () => ({ status: 'cancelled', text: '' }))
   const r = await Promise.race([report, timeout])
-  agents.delete(spawned.agentId)
-  if (r.status === 'timeout') return { outcome: 'failed', detail: `no report from the head's subagent after ${REPORT_TIMEOUT_MS / 60000} minutes`, usage: sumUsage(usage) }
+  stop.abort()
+  if (r.status === 'timeout') return { outcome: 'failed', detail: `no report from the head's subagent after ${REPORT_TIMEOUT_MS / 60000} minutes; it may still run, limited to its tools, and a late report is dropped`, usage: sumUsage(usage) }
   const used = sumUsage(usage)
   if (r.status === 'stopped') return { outcome: 'aborted', detail: 'the head was stopped', usage: used }
   if (r.status !== 'completed') return { outcome: 'failed', detail: `the head's run ${r.status}: ${r.text.slice(0, 160)}`, usage: used }
@@ -255,13 +284,17 @@ async function notice($: any, head: string, what: string): Promise<void> {
 async function deliver($: any, head: string, message: string): Promise<void> {
   const text = `${MESSAGE_PREFIX(head)} ${message}`
   $.ui.log(`⟡ ${head} → ${message}`)
-  if (mainTurn === null && wakes < MAX_WAKES && !cancelled) {
+  if (mainTurn === null && !waking && wakes < MAX_WAKES && !cancelled) {
     wakes++
-    pending.push({ head, message, via: 'submit' })
-    await $.prompt.submit({ text })
-    return
-  }
-  if (mainTurn === null) $.ui.log(cancelled ? 'you cancelled the last turn; this message waits for your next prompt' : `heads started ${MAX_WAKES} turns in a row; this message waits for your next prompt`)
+    waking = true
+    const item = { head, message, via: 'submit' as const }
+    pending.push(item)
+    const r = await $.prompt.submit({ text })
+    if (!(r && typeof r === 'object' && 'drop' in r && r.drop !== undefined)) return
+    waking = false
+    pending = pending.filter(p => p !== item)
+    $.ui.log(`${head}: the wake prompt was refused (${String(r.drop)}); this message waits for your next prompt`)
+  } else if (mainTurn === null && !waking) $.ui.log(cancelled ? 'you cancelled the last turn; this message waits for your next prompt' : `heads started ${MAX_WAKES} turns in a row; this message waits for your next prompt`)
   const r = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
   if (r && typeof r === 'object' && 'deny' in r) {
     $.ui.log(`${head}: message refused: ${String((r as { deny: unknown }).deny)}`)
@@ -334,6 +367,8 @@ async function toolRun($: any, input: Record<string, unknown>): Promise<{ result
     return { result: `${op.name} is off.\n\n${headsText()}` }
   }
   const lane = lanes.get(op.entry.name)
+  const current = entryOf(op.entry.name)
+  if (op.entry.lifetime === 'once' && current && current.lifetime === 'ongoing') return { deny: `cc-hydra: ${op.entry.name} is already on and checks after your steps; a one-off check would turn it off. Remove it first, or pick another name. Nothing changed.` }
   if (lane?.running || lane?.waiting) return { deny: `cc-hydra: a check of ${op.entry.name} is still running; add it again once that has finished. Nothing changed.` }
   active = [...active.filter(e => e.name !== op.entry.name), op.entry]
   if (op.entry.lifetime === 'once') armed.add(op.entry.name)
@@ -378,6 +413,7 @@ export const register: Register = (on) => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       mainTurn = e.turnId
+      waking = false
       delivered('submit')
       await discover($)
     }
@@ -409,9 +445,24 @@ export const register: Register = (on) => {
       mainTurn = null
       cancelled = e.reason === 'aborted'
       if (cancelled) for (const lane of lanes.values()) lane.waiting = null
-      else if (e.reason === 'answer') {
-        const names = due(false)
-        if (names.length) schedule($, { kind: 'end', turnId: e.turnId }, names)
+      else {
+        // A message that landed during the last request has no request left
+        // to ride with: wake the main assistant to read it.
+        const parked = [...new Set(pending.filter(p => p.via === 'append').map(p => p.head))]
+        if (parked.length && !waking && wakes < MAX_WAKES) {
+          wakes++
+          waking = true
+          void $.prompt.submit({ text: `${MESSAGE_PREFIX(parked.join(', '))} automatic notice: the head message above arrived as your turn ended.` })
+            .then((r: unknown) => {
+              if (!(r && typeof r === 'object' && 'drop' in r && (r as { drop?: unknown }).drop !== undefined)) return
+              waking = false
+              $.ui.log(`the wake prompt was refused (${String((r as { drop: unknown }).drop)}); head messages wait for your next prompt`)
+            }, (err: unknown) => { waking = false; $.ui.log(`the wake prompt failed: ${String(err)}`) })
+        }
+        if (e.reason === 'answer') {
+          const names = due(false)
+          if (names.length) schedule($, { kind: 'end', turnId: e.turnId }, names)
+        }
       }
     }
     return out
@@ -419,7 +470,7 @@ export const register: Register = (on) => {
 
   // A head's subagent may use only the tools its head lists.
   on('tool.call', async ($, e, next) => {
-    const agent = e.agentId === undefined ? undefined : agents.get(e.agentId)
+    const agent = await agentOf(e.agentId)
     if (agent && !toolAllowed(agent.head.tools, e.tool)) {
       return { deny: `cc-hydra: the ${agent.head.name} head may use only ${agent.head.tools?.join(', ')}` }
     }
@@ -427,9 +478,10 @@ export const register: Register = (on) => {
   }).catch(($, e, next) => next.called || e.agentId === undefined || !agents.has(e.agentId) ? next(e) : { deny: 'cc-hydra: the head tool check failed' })
 
   on('agent.report', async ($, e, next) => {
-    const agent = agents.get(e.agentId)
+    const agent = await agentOf(e.agentId)
     if (!agent) return next(e)
     agent.done({ status: e.status, text: e.text })
+    agents.delete(e.agentId)
     return { consumed: `cc-hydra delivers the ${agent.head.name} head's findings itself` }
   }).catch(($, e, next) => next.called || !agents.has(e.agentId) ? next(e) : { consumed: 'cc-hydra: a head report could not be handled' })
 

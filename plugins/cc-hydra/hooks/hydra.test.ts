@@ -1,4 +1,4 @@
-// cc-hydra integration tests (mocked engine beneath the mod): Written by Claude Code session 55072545, 2026-11-28
+// cc-hydra integration tests (mocked engine beneath the mod): Written by Claude Code session 55072545, 2026-11-28; review regressions 2026-11-28
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
@@ -7,14 +7,14 @@ const USAGE = { input_tokens: 300, output_tokens: 40, cache_read_input_tokens: 4
 
 // The world beneath the mod: one user head folder, a session, a forkable
 // conversation whose answer the test sets, and a record of what was sent.
-function world(on: On, files: Record<string, string>, opts: { forkText?: string; forkWait?: (ms: number) => Promise<void>; spawnDeny?: string } = {}) {
+function world(on: On, files: Record<string, string>, opts: { forkText?: string; forkWait?: (ms: number) => Promise<void>; spawnDeny?: string; tools?: string[]; submitDrop?: string } = {}) {
   const sent = { submitted: [] as string[], forks: [] as string[], spawns: [] as string[], logs: [] as string[] }
   mock.store(on)
   mock.env(on, { HOME: '/h' })
   const session = mock.session(on)
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__cc-hydra__${e.name}` } }))
-  on('tool.list', () => ({ value: [{ name: 'Read', description: '', mcp: false }, { name: 'Bash', description: '', mcp: false }] }))
+  on('tool.list', () => ({ value: (opts.tools ?? ['Read', 'Bash']).map(name => ({ name, description: '', mcp: false })) }))
   on('session.id', () => ({ value: 's1' }))
   on('session.cwd', () => ({ value: '/h/proj' }))
   on('ui.log', (_, e) => { sent.logs.push(e.text); return { value: undefined } })
@@ -28,7 +28,7 @@ function world(on: On, files: Record<string, string>, opts: { forkText?: string;
     return { value: { isAnswered: true, text: opts.forkText ?? STEER, usage: USAGE } }
   })
   on('agent.spawn', (_, e) => { sent.spawns.push(e.prompt); return opts.spawnDeny ? { deny: opts.spawnDeny } : { model: 'm', agentId: 'a1' } })
-  on('prompt.submit', (_, e) => { sent.submitted.push(e.text); return { text: e.text } })
+  on('prompt.submit', (_, e) => { if (opts.submitDrop) return { drop: opts.submitDrop }; sent.submitted.push(e.text); return { text: e.text } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
@@ -145,4 +145,54 @@ test('the hydra tool adds a one-off head; it checks once and reports back even w
   await $.turn.complete(end('t2'))
   await clock.settle()
   expect(sent.forks.length).toBe(1)
+})
+
+test('a finding that lands during the last request of a turn wakes the main assistant when the turn ends', async ($, on) => {
+  const clock = mock.clock(on)
+  const { sent, session } = world(on, { 'quality.md': judge }, { forkWait: ms => clock.sleep(ms) })
+  await $.session.start({ cwd: '/h/proj', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(end('t1'))
+  await $.turn.start({ text: 'next', turnId: 't2' })
+  await clock.advance(20)
+  expect(session.appended().length).toBe(1)
+  await $.turn.complete(end('t2'))
+  await clock.settle()
+  expect(sent.submitted).toEqual(['[cc-hydra quality] automatic notice: the head message above arrived as your turn ended.'])
+})
+
+test('a refused wake prompt keeps the message: it waits in the session for the next prompt', async ($, on) => {
+  const clock = mock.clock(on)
+  const { sent, session } = world(on, { 'quality.md': judge }, { submitDrop: 'a Stop stands' })
+  await $.session.start({ cwd: '/h/proj', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(end('t1'))
+  await clock.settle()
+  const rows = session.appended().map(r => JSON.stringify(r.message.content))
+  expect(rows.some(r => r.includes('[cc-hydra quality] fix the test'))).toBe(true)
+  expect(sent.logs.some(l => l.includes('wake prompt was refused'))).toBe(true)
+})
+
+test('a head naming a tool the main assistant lacks goes off, even beside ToolSearch', async ($, on) => {
+  const clock = mock.clock(on)
+  const typo = '---\nname: reader\ndescription: Reads\ntools: Raed\n---\nRead things.\n'
+  const { sent } = world(on, { 'reader.md': typo }, { tools: ['Read', 'Bash', 'ToolSearch'] })
+  await $.session.start({ cwd: '/h/proj', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'hydra-heads', args: 'reader' } as never)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(end('t1'))
+  await clock.settle()
+  expect(sent.spawns.length).toBe(0)
+  expect(sent.submitted).toEqual(['[cc-hydra reader] automatic notice: turned off: the main assistant has no Raed tool.'])
+})
+
+test('a one-off add does not replace a head that is on for good', async ($, on) => {
+  const { sent } = world(on, { 'quality.md': judge })
+  await $.session.start({ cwd: '/h/proj', surface: 'terminal', isInteractive: true })
+  const add = await $.tool.call({ tool: 'mcp__cc-hydra__hydra', operation: 'add', head: 'quality', lifetime: 'once' } as never)
+  expect(add.isError).toBe(true)
+  expect(add.text).toContain('already on')
+  const list = await $.command.run({ command: 'hydra-heads', args: '' } as never)
+  expect(list.text).toContain('● quality')
+  expect(sent.submitted).toEqual([])
 })

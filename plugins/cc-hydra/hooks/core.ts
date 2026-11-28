@@ -1,4 +1,4 @@
-// cc-hydra core: Written by Claude Code session 55072545, 2026-11-28
+// cc-hydra core: Written by Claude Code session 55072545, 2026-11-28; review fixes 2026-11-28
 // Pure parts with no `$`: head files, the check prompts, answer parsing and
 // the hydra tool's input. Prompt wording is ported from pi-hydra's Anthropic
 // handoffs (utils.ts), where it was measured.
@@ -84,11 +84,14 @@ export function mergeHeads(user: HeadFileResult[], project: HeadFileResult[]): {
 // script makes are checked one by one. find and ls are pi's names for Glob.
 const ALWAYS = new Set(['repl', 'poll', 'toolsearch'])
 const ALIASES: Record<string, string> = { find: 'glob', ls: 'glob', hydra: 'mcp__cc-hydra__hydra' }
+// Whether a head file's tool name (any case, or an alias) names this tool.
+export function toolNamed(name: string, tool: string): boolean {
+  return (ALIASES[name.toLowerCase()] ?? name.toLowerCase()) === tool.toLowerCase()
+}
 export function toolAllowed(tools: string[] | null, tool: string): boolean {
   if (tools === null) return true
-  const t = tool.toLowerCase()
-  if (ALWAYS.has(t)) return true
-  return tools.some(n => (ALIASES[n.toLowerCase()] ?? n.toLowerCase()) === t)
+  if (ALWAYS.has(tool.toLowerCase())) return true
+  return tools.some(n => toolNamed(n, tool))
 }
 
 export type Delivered = { head: string; message: string }
