@@ -393,6 +393,21 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Developer Tools"
+    },
+    {
+      "name": "cc-hydra",
+      "interface": {
+        "displayName": "Cc Hydra"
+      },
+      "source": {
+        "source": "local",
+        "path": "./plugins/cc-hydra"
+      },
+      "policy": {
+        "installation": "NOT_AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
     }
   ]
 }

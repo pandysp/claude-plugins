@@ -83,6 +83,7 @@ the update command above, then restart Pi to load changed skills.
 | [understudy](./plugins/understudy) | Workflow | yes | yes | Write code, comments, tests, and commits that read as if the project's own maintainer wrote them |
 | [plain-language](./plugins/plain-language) | Workflow | yes | yes | Explain things in plain, jargon-free language, as if the reader has no idea what you are talking about, leading with why it matters to the reader |
 | [worktrunk-hook](./plugins/worktrunk-hook) | Tooling | no | no | Route Claude Code's auto-created git worktrees through worktrunk so sessions inherit project hooks |
+| [cc-hydra](./plugins/cc-hydra) | Tooling | no | no | Heads that reread the main assistant's conversation from the prompt cache and send it short messages while it works (a Claude Code mod, after pi-hydra) |
 | [cc-minimal-tools](./plugins/cc-minimal-tools) | Tooling | no | no | Fold each turn's tool calls into one live-counting line that shows only the running call (a Claude Code mod) |
 | [drive-browser](./plugins/drive-browser) | Tooling | yes | yes | Drive a browser with Playwright. Resilient locators for your own app, a vision loop for opaque sites |
 | [excalidraw](./plugins/excalidraw) | Tooling | yes | yes | Draw diagrams and sketches with Excalidraw in an Obsidian vault, and check each one with a screenshot |
@@ -91,7 +92,7 @@ the update command above, then restart Pi to load changed skills.
 
 ## Withheld
 
-Eight plugin/host combinations are deliberately not shipped. `scripts/generate.rb`
+Ten plugin/host combinations are deliberately not shipped. `scripts/generate.rb`
 holds the declaration; a plugin that states neither support nor a reason fails CI.
 
 - `quality-review` (Codex, Pi): high, xhigh, and max reviews invoke Claude's
@@ -99,6 +100,8 @@ holds the declaration; a plugin that states neither support nor a reason fails C
   contract.
 - `worktrunk-hook` (Codex, Pi): hooks only, and it needs Claude Code's
   `WorktreeCreate` and `WorktreeRemove` events.
+- `cc-hydra` (Codex, Pi): a Claude Code mod. Its heads fork Claude Code's own
+  conversation. On Pi the same thing is the pi-hydra extension.
 - `cc-minimal-tools` (Codex, Pi): a Claude Code mod. Its hooks module redraws
   Claude Code's own tool rows, which neither Codex nor Pi has.
 - `classify-with-jev` (Claude Code, Codex): classifiers run through Pi's

@@ -1,0 +1,5 @@
+{
+  "name": "cc-hydra",
+  "version": "0.1.0",
+  "description": "Heads for Claude Code: reviewers that reread the main assistant's conversation from the prompt cache and send it short messages while it works (after pi-hydra; a Claude Code mod)."
+}

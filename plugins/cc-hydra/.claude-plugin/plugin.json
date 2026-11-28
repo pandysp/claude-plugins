@@ -1,0 +1,10 @@
+{
+  "name": "cc-hydra",
+  "description": "Heads for Claude Code: reviewers that reread the main assistant's conversation from the prompt cache and send it short messages while it works (after pi-hydra; a Claude Code mod).",
+  "version": "0.1.0",
+  "author": {
+    "name": "Andreas Spannagel"
+  },
+  "homepage": "https://github.com/pandysp/claude-plugins",
+  "license": "MIT"
+}

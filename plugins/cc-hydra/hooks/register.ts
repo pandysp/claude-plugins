@@ -1,0 +1,429 @@
+// cc-hydra: Written by Claude Code session 55072545, 2026-11-28
+// Extra heads for Claude Code, after pi-hydra. Each active head checks the
+// main assistant's work from the main thread's own prompt cache:
+// - a head without tools forks the main thread's last request
+//   ($.model.fork): the same request with one user message after it;
+// - a head with tools is a forked subagent ($.agent.spawn, type fork),
+//   which starts from the same conversation, system prompt and tools.
+// Findings come back as steers: a row the next request of a running turn
+// carries, or a turn of its own when the main assistant is idle.
+//
+// When a head checks (one queue per head; a newer check replaces a waiting
+// one, so a busy head catches up instead of draining a backlog):
+// - mid-run, as a step from the third on is about to go out. A fork then
+//   sees the request before it, the newest one with a full answer; the first
+//   step's is the one the last run-end check already saw.
+// - at run end (turn.complete), the final reply in the check's own tail.
+// A one-off head checks at the very next step or run end, whichever is first.
+import type { Register } from 'claude-code'
+import {
+  actPrompt, cacheShare, judgePrompt, mergeHeads, MESSAGE_PREFIX, parseDecision, parseHeadFile, parseHeadSet,
+  parseToolInput, sumUsage, TOOL_DESCRIPTION, TOOL_SCHEMA, toolAllowed,
+} from './core'
+import type { Delivered, Entry, Head, HeadFileResult, Usage } from './core'
+
+// Turns in a row that heads may start while you are away; then steers wait
+// for your next prompt, so two heads can't keep each other going.
+const MAX_WAKES = 2
+const SESSIONS_KEPT = 100
+const CHECKS_KEPT = 200
+const TOOL = 'mcp__cc-hydra__hydra'
+
+type Snapshot = { kind: 'mid' | 'end'; turnId: string; answer?: string }
+type Lane = { running: boolean; waiting: Snapshot | null }
+type Outcome = 'steer' | 'noop' | 'failed' | 'skipped' | 'aborted'
+type Result = { outcome: Outcome; detail?: string; usage?: Usage; steer?: string; done?: boolean }
+type Check = { head: string; kind: Snapshot['kind']; at: number; ms: number; outcome: Outcome; detail?: string; usage?: Usage; acting?: true }
+type Saved = { active: Entry[]; checks: Check[]; at: number }
+type Report = { status: string; text: string }
+
+let heads = new Map<string, Head>()
+let active: Entry[] = []
+const armed = new Set<string>()
+const lanes = new Map<string, Lane>()
+let mainTurn: string | null = null
+let wakes = 0
+const lastByHead = new Map<string, Delivered>()
+let pending: (Delivered & { via: 'append' | 'submit' })[] = []
+let checks: Check[] = []
+let sessionId = ''
+const told = new Set<string>()
+const agents = new Map<string, { head: Head; usage: Usage[]; done: (r: Report) => void }>()
+
+const headOf = (entry: Entry): Head | undefined => entry.inline ?? heads.get(entry.name)
+const entryOf = (name: string): Entry | undefined => active.find(e => e.name === name)
+const label = (e: Entry) => e.name + (e.lifetime === 'once' ? ' (once)' : e.endsWhen ? ' (until)' : '')
+
+async function readDir($: any, dir: string, source: 'user' | 'project'): Promise<HeadFileResult[]> {
+  if (!(await $.fs.exists(dir))) return []
+  const entries = (await $.fs.list(dir)) as { name: string; kind: string }[]
+  const files = entries.filter(f => f.kind !== 'directory' && f.name.endsWith('.md')).map(f => f.name).sort()
+  return Promise.all(files.map(async name => {
+    const path = `${dir}/${name}`
+    try { return parseHeadFile(await $.fs.read(path), path, source) } catch (err) { return { error: `unreadable: ${String(err)}`, path } }
+  }))
+}
+
+// User heads in ~/.claude/hydra, project heads in the nearest .claude/hydra
+// above the working directory (below home). Re-read at every turn start and
+// every /hydra-heads and hydra tool call.
+async function discover($: any): Promise<void> {
+  const home = ((await $.env.get('HOME')) ?? '').replace(/\/$/, '')
+  let projectDir: string | null = null
+  for (let dir = String(await $.session.cwd()).replace(/\/$/, ''); dir && dir !== home; dir = dir.slice(0, dir.lastIndexOf('/'))) {
+    if (await $.fs.exists(`${dir}/.claude/hydra`)) { projectDir = `${dir}/.claude/hydra`; break }
+  }
+  const [user, project] = await Promise.all([readDir($, `${home}/.claude/hydra`, 'user'), projectDir ? readDir($, projectDir, 'project') : []])
+  const merged = mergeHeads(user, project)
+  heads = merged.heads
+  for (const p of merged.problems) tell($, `skipped head file ${p}`)
+  for (const e of active.filter(e => e.inline && heads.has(e.name))) tell($, `a head file named ${e.name} appeared; the head without a file keeps the name until it ends`)
+  const gone = active.filter(e => !headOf(e))
+  if (gone.length) {
+    active = active.filter(e => headOf(e))
+    $.ui.log(`turned off ${gone.map(e => e.name).join(', ')}: the head file is gone or invalid`)
+    for (const e of gone) await notice($, e.name, 'turned off: its head file is gone or invalid.')
+    await save($)
+  }
+}
+
+// A problem is told once per session, not at every turn.
+function tell($: any, line: string): void {
+  if (told.has(line)) return
+  told.add(line)
+  $.ui.log(line)
+}
+
+async function load($: any): Promise<Saved | undefined> {
+  const all = ((await $.store.get('sessions')) ?? {}) as Record<string, Saved>
+  return all[sessionId]
+}
+
+async function save($: any): Promise<void> {
+  const all = ((await $.store.get('sessions')) ?? {}) as Record<string, Saved>
+  all[sessionId] = { active, checks: checks.slice(-CHECKS_KEPT), at: Date.now() }
+  const kept = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, SESSIONS_KEPT)
+  await $.store.set('sessions', Object.fromEntries(kept))
+  status($)
+}
+
+function status($: any): void {
+  if (!active.length) { $.ui.status(undefined); return }
+  const used = checks.filter(c => c.usage).map(c => c.usage as Usage)
+  const share = used.length ? ` · cache ${Math.round(cacheShare(sumUsage(used)) * 100)}%` : ''
+  $.ui.status(`hydra · ${active.map(label).join(', ')}${share}`)
+}
+
+function schedule($: any, snap: Snapshot, names: string[]): void {
+  for (const name of names) {
+    const lane = lanes.get(name) ?? { running: false, waiting: null }
+    lanes.set(name, lane)
+    if (lane.running) lane.waiting = snap
+    else void run($, name, snap)
+  }
+}
+
+// The heads a review point wakes: ongoing heads where the point counts for
+// them (not a run's first two steps), one-off heads at the first point.
+function due(isEarlyStep: boolean): string[] {
+  const names = active.filter(e => armed.has(e.name) || (e.lifetime === 'ongoing' && !isEarlyStep)).map(e => e.name)
+  for (const n of names) armed.delete(n)
+  return names
+}
+
+async function run($: any, name: string, first: Snapshot): Promise<void> {
+  const lane = lanes.get(name)!
+  lane.running = true
+  try {
+    for (let snap: Snapshot | null = first; snap; snap = lane.waiting, lane.waiting = null) {
+      const entry = entryOf(name)
+      const head = entry && headOf(entry)
+      if (!entry || !head) return
+      // A run-end check that waited past the next turn's start: that turn's
+      // requests carry the final reply already, so it goes as a plain check.
+      const answer = snap.kind === 'end' && (mainTurn === null || mainTurn === snap.turnId) ? snap.answer : undefined
+      await check($, entry, head, snap.kind, answer)
+    }
+  } finally {
+    lane.running = false
+  }
+}
+
+async function check($: any, entry: Entry, head: Head, kind: Snapshot['kind'], answer: string | undefined): Promise<void> {
+  const context = { lastByThisHead: lastByHead.get(head.name) ?? null, pending: pending.map(p => ({ head: p.head, message: p.message })) }
+  const t0 = Date.now()
+  const acting = head.tools === null || head.tools.length > 0
+  let r: Result
+  try {
+    r = acting ? await act($, head, context, entry.endsWhen) : await judge($, head, context, answer, entry.endsWhen)
+  } catch (err) {
+    r = { outcome: 'failed', detail: `the check was refused: ${String(err)}` }
+  }
+  checks.push({ head: head.name, kind, at: t0, ms: Date.now() - t0, outcome: r.outcome, detail: r.detail ?? r.steer, usage: r.usage, ...(acting && { acting: true as const }) })
+  if (r.outcome === 'failed') $.ui.log(`${head.name}: check failed: ${r.detail}`)
+  if (r.steer) await deliver($, head.name, r.steer)
+  if (entry.lifetime === 'once') {
+    active = active.filter(e => e !== entry)
+    if (!r.steer) await notice($, head.name, {
+      noop: 'its one-off check found nothing to report.',
+      failed: `its one-off check failed (${r.detail}).`,
+      aborted: 'its one-off check was interrupted before it finished.',
+      skipped: `its one-off check did not run (${r.detail}).`,
+      steer: '',
+    }[r.outcome])
+  } else if (r.done && entry.endsWhen) {
+    active = active.filter(e => e !== entry)
+    await notice($, head.name, `its end condition is met (${entry.endsWhen}); the head is off.`)
+  }
+  await save($)
+}
+
+async function judge($: any, head: Head, context: Parameters<typeof judgePrompt>[1], answer: string | undefined, endsWhen: string | undefined): Promise<Result> {
+  const r = await $.model.fork({ prompt: judgePrompt(head, context, answer, endsWhen) })
+  if (!r.isAnswered) {
+    if (r.reason === 'nothing-to-fork') return { outcome: 'skipped', detail: 'nothing to fork yet' }
+    if (r.reason === 'aborted') return { outcome: 'aborted', detail: 'the turn was interrupted', usage: r.usage }
+    if (r.reason === 'api-error') return { outcome: 'failed', detail: `API error ${r.status ?? 'without a response'} (${r.error})`, usage: r.usage }
+    return { outcome: 'failed', detail: 'the head answered with no text', usage: r.usage }
+  }
+  return decide(r.text, r.usage)
+}
+
+// A head with tools runs as a forked subagent; its report comes back through
+// agent.report, which takes it before the main assistant sees it.
+async function act($: any, head: Head, context: Parameters<typeof actPrompt>[1], endsWhen: string | undefined): Promise<Result> {
+  if (head.tools) {
+    const have = ((await $.tool.list()) as { name: string }[]).map(t => t.name)
+    const missing = head.tools.filter(t => !have.some(n => toolAllowed([t], n)))
+    if (missing.length) {
+      active = active.filter(e => e.name !== head.name)
+      await notice($, head.name, `turned off: the main assistant has no ${missing.join(', ')} tool.`)
+      return { outcome: 'failed', detail: `the main assistant has no ${missing.join(', ')}; the head is off` }
+    }
+  }
+  const usage: Usage[] = []
+  let done!: (r: Report) => void
+  const report = new Promise<Report>(resolve => { done = resolve })
+  const spawned = await $.agent.spawn({ subagentType: 'fork', description: `cc-hydra ${head.name}`, prompt: actPrompt(head, context, endsWhen) })
+  if (!spawned || typeof spawned !== 'object' || !('agentId' in spawned) || !spawned.agentId) {
+    const why = String((spawned as { deny?: unknown })?.deny ?? 'no agent id')
+    // Fork subagents are off in this session: every later check would fail
+    // the same way, so the head goes off once, saying how to turn them on.
+    if (/type 'fork' not found/i.test(why)) {
+      active = active.filter(e => e.name !== head.name)
+      return { outcome: 'failed', detail: `a head with tools runs as a fork subagent, and this session has none: set CLAUDE_CODE_FORK_SUBAGENT=1 and start a new session. ${head.name} is off` }
+    }
+    return { outcome: 'failed', detail: `the head's subagent did not start: ${why}` }
+  }
+  agents.set(spawned.agentId, { head, usage, done })
+  const r = await report
+  agents.delete(spawned.agentId)
+  const used = sumUsage(usage)
+  if (r.status === 'stopped') return { outcome: 'aborted', detail: 'the head was stopped', usage: used }
+  if (r.status !== 'completed') return { outcome: 'failed', detail: `the head's run ${r.status}: ${r.text.slice(0, 160)}`, usage: used }
+  return decide(r.text, used)
+}
+
+function decide(text: string, usage: Usage): Result {
+  const d = parseDecision(text)
+  if ('error' in d) return { outcome: 'failed', detail: `${d.error}: ${JSON.stringify(text.slice(0, 160))}`, usage }
+  return d.steer === null ? { outcome: 'noop', usage, done: d.done } : { outcome: 'steer', steer: d.steer, usage, done: d.done }
+}
+
+// Hydra speaks for a head only when the head cannot: an end it did not say.
+async function notice($: any, head: string, what: string): Promise<void> {
+  await deliver($, head, `automatic notice: ${what}`)
+}
+
+// While a turn runs, the steer is a row its next request carries. When the
+// main assistant is idle, it is a prompt of the plugin's: a turn of its own.
+async function deliver($: any, head: string, message: string): Promise<void> {
+  const text = `${MESSAGE_PREFIX(head)} ${message}`
+  $.ui.log(`⟡ ${head} → ${message}`)
+  if (mainTurn === null && wakes < MAX_WAKES) {
+    wakes++
+    pending.push({ head, message, via: 'submit' })
+    await $.prompt.submit({ text })
+    return
+  }
+  if (mainTurn === null) $.ui.log(`heads started ${MAX_WAKES} turns in a row; this message waits for your next prompt`)
+  const r = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
+  if (r && typeof r === 'object' && 'deny' in r) {
+    $.ui.log(`${head}: message refused: ${String((r as { deny: unknown }).deny)}`)
+    return
+  }
+  pending.push({ head, message, via: 'append' })
+}
+
+function delivered(via: 'append' | 'submit'): void {
+  for (const p of pending.filter(p => p.via === via)) lastByHead.set(p.head, { head: p.head, message: p.message })
+  pending = pending.filter(p => p.via !== via)
+}
+
+function headsText(): string {
+  const names = [...new Set([...heads.keys(), ...active.map(e => e.name)])].sort()
+  if (!names.length) return 'No heads found. Put head files in ~/.claude/hydra/ (yours) or .claude/hydra/ (the project\'s): see the cc-hydra README.'
+  const width = Math.max(...names.map(n => n.length))
+  const rows = names.map(n => {
+    const e = entryOf(n)
+    const h = (e && headOf(e)) ?? heads.get(n)!
+    const tools = h.tools === null ? ' · tools: the main assistant\'s' : h.tools.length ? ` · tools: ${h.tools.join(', ')}` : ''
+    const life = !e ? '' : e.lifetime === 'once' ? ' · once' : e.endsWhen ? ` · until: ${e.endsWhen}` : ''
+    const where = h.source === 'project' ? ' (project)' : h.source === 'inline' ? ' (no file)' : ''
+    return `${e ? '●' : '○'} ${n.padEnd(width)}  ${h.description}${where}${tools}${life}`
+  })
+  return rows.join('\n')
+}
+
+function statsText(): string {
+  if (!checks.length) return `No checks yet. Active heads: ${active.map(label).join(', ') || 'none'}.`
+  const count = (o: Outcome, list = checks) => list.filter(c => c.outcome === o).length
+  const used = (list: Check[]) => sumUsage(list.filter(c => c.usage).map(c => c.usage as Usage))
+  const pct = (u: Usage) => `${(cacheShare(u) * 100).toFixed(1)}%`
+  const fmt = (n: number) => n.toLocaleString('en-US')
+  const u = used(checks)
+  const lines = [
+    `Active heads: ${active.map(label).join(', ') || 'none'}`,
+    `Checks: ${checks.length} (${checks.filter(c => c.kind === 'mid').length} mid-run, ${checks.filter(c => c.kind === 'end').length} at run end) · ${count('steer')} steered · ${count('noop')} found nothing · ${count('failed')} failed · ${count('aborted')} interrupted · ${count('skipped')} skipped`,
+    `Cache: ${pct(u)} of check input read from cache (${fmt(u.cache_read_input_tokens)} read · ${fmt(u.input_tokens)} fresh · ${fmt(u.cache_creation_input_tokens)} written) · ${fmt(u.output_tokens)} output tokens`,
+    '',
+  ]
+  const names = [...new Set(checks.map(c => c.head))].sort()
+  const width = Math.max(...names.map(n => n.length))
+  for (const n of names) {
+    const mine = checks.filter(c => c.head === n)
+    const ms = mine.map(c => c.ms).sort((a, b) => a - b)
+    lines.push(`  ${n.padEnd(width)}  ${mine.length} checks · ${count('steer', mine)} steered · ${count('failed', mine)} failed · cache ${pct(used(mine))} · median ${((ms[Math.floor(ms.length / 2)] ?? 0) / 1000).toFixed(1)}s`)
+  }
+  lines.push('', 'Recent:')
+  for (const c of checks.slice(-6)) {
+    const t = new Date(c.at).toTimeString().slice(0, 8)
+    lines.push(`  ${t} ${c.head} (${c.kind === 'end' ? 'run end' : 'mid-run'}) ${c.outcome}${c.detail ? ': ' + c.detail.slice(0, 120) : ''}${c.usage ? ` · cache ${pct(c.usage)}` : ''}`)
+  }
+  lines.push('', 'Token counts are what the API reported for each check.')
+  return lines.join('\n')
+}
+
+async function toolRun($: any, input: Record<string, unknown>): Promise<{ result: string } | { deny: string }> {
+  await discover($)
+  const op = parseToolInput(input, heads)
+  if ('error' in op) return { deny: `cc-hydra: ${op.error}. Nothing changed.` }
+  if (op.op === 'list') return { result: headsText() }
+  if (op.op === 'remove') {
+    if (!entryOf(op.name)) return { deny: `cc-hydra: ${op.name} is not active. Nothing changed.` }
+    active = active.filter(e => e.name !== op.name)
+    armed.delete(op.name)
+    await save($)
+    $.ui.log(`the main assistant turned off ${op.name}`)
+    return { result: `${op.name} is off.\n\n${headsText()}` }
+  }
+  const lane = lanes.get(op.entry.name)
+  if (lane?.running || lane?.waiting) return { deny: `cc-hydra: a check of ${op.entry.name} is still running; add it again once that has finished. Nothing changed.` }
+  active = [...active.filter(e => e.name !== op.entry.name), op.entry]
+  if (op.entry.lifetime === 'once') armed.add(op.entry.name)
+  await save($)
+  $.ui.log(`the main assistant turned on ${label(op.entry)}`)
+  const when = op.entry.lifetime === 'once'
+    ? 'It checks once, at your next step or turn end, and you hear back either way.'
+    : 'It checks after your steps and at turn end until it is removed' + (op.entry.endsWhen ? ' or its end condition holds.' : '.')
+  return { result: `${op.entry.name} is on. ${when}\n\n${headsText()}` }
+}
+
+export const register: Register = (on) => {
+  on('session.start', async ($, e, next) => {
+    const out = await next(e)
+    sessionId = await $.session.id()
+    await $.command.register({ name: 'hydra-heads', description: 'List the cc-hydra heads, or set them: /hydra-heads quality,security · /hydra-heads none', argumentHint: '[heads|none]' })
+    await $.command.register({ name: 'hydra-stats', description: 'cc-hydra checks, steers and how much of their input the prompt cache served' })
+    // Registered once, with a fixed description: the tool list is part of
+    // the prompt prefix every check reuses.
+    await $.tool.register({ name: 'hydra', description: TOOL_DESCRIPTION, inputSchema: TOOL_SCHEMA })
+    await discover($)
+    const saved = await load($)
+    const fromEnv = (await $.env.get('CC_HYDRA_HEADS'))?.trim()
+    let wanted: Entry[]
+    if (fromEnv) wanted = fromEnv === 'none' ? [] : fromEnv.split(/[\s,]+/).filter(Boolean).map(name => ({ name, lifetime: 'ongoing' as const }))
+    else if (saved) wanted = saved.active.filter(e => e.lifetime === 'ongoing')
+    else wanted = [...heads.values()].filter(h => h.autostart).map(h => ({ name: h.name, lifetime: 'ongoing' as const }))
+    const missing = wanted.filter(e => !headOf(e))
+    if (missing.length) $.ui.log(`no head named ${missing.map(e => e.name).join(', ')}; left out`)
+    active = wanted.filter(e => headOf(e))
+    checks = saved?.checks ?? []
+    await save($)
+    return out
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    const o = e.origin as { kind: string; name?: string }
+    if (!(o.kind === 'plugin' && o.name === 'cc-hydra')) wakes = 0
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      mainTurn = e.turnId
+      delivered('submit')
+      await discover($)
+    }
+    return next(e)
+  })
+
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId === undefined) {
+      delivered('append')
+      const names = due(e.index < 2)
+      if (names.length) schedule($, { kind: 'mid', turnId: e.turnId }, names)
+      return yield* next(e)
+    }
+    const agent = agents.get(e.agentId)
+    const out = yield* next(e)
+    if (agent && out.usage) agent.usage.push(out.usage)
+    return out
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const out = await next(e)
+    if (e.agentId === undefined) {
+      mainTurn = null
+      if (e.reason === 'aborted') for (const lane of lanes.values()) lane.waiting = null
+      else if (e.reason === 'answer') {
+        const names = due(false)
+        if (names.length) schedule($, { kind: 'end', turnId: e.turnId, answer: e.answer }, names)
+      }
+    }
+    return out
+  })
+
+  // A head's subagent may use only the tools its head lists.
+  on('tool.call', async ($, e, next) => {
+    const agent = e.agentId === undefined ? undefined : agents.get(e.agentId)
+    if (agent && !toolAllowed(agent.head.tools, e.tool)) {
+      return { deny: `cc-hydra: the ${agent.head.name} head may use only ${agent.head.tools?.join(', ')}` }
+    }
+    return next(e)
+  }).catch(($, e, next) => next.called || e.agentId === undefined || !agents.has(e.agentId) ? next(e) : { deny: 'cc-hydra: the head tool check failed' })
+
+  on('agent.report', async ($, e, next) => {
+    const agent = agents.get(e.agentId)
+    if (!agent) return next(e)
+    agent.done({ status: e.status, text: e.text })
+    return { consumed: `cc-hydra delivers the ${agent.head.name} head's findings itself` }
+  }).catch(($, e, next) => next.called || !agents.has(e.agentId) ? next(e) : { consumed: 'cc-hydra: a head report could not be handled' })
+
+  on('tool.run', { tool: new RegExp(`^${TOOL}$`) }, async ($, e) => toolRun($, e as unknown as Record<string, unknown>))
+    .catch(() => ({ deny: 'cc-hydra: the hydra tool failed; see the debug log' }))
+
+  on('command.run', { command: 'hydra-heads' }, async ($, e) => {
+    await discover($)
+    const args = e.args.trim()
+    if (!args) return { text: headsText() + '\n\nSet them with /hydra-heads quality,security · clear with /hydra-heads none' }
+    const set = parseHeadSet(args, new Set(heads.keys()))
+    if ('error' in set) return { text: `cc-hydra: ${set.error}\n\n${headsText()}` }
+    active = set.names.map(name => ({ name, lifetime: 'ongoing' as const }))
+    armed.clear()
+    await save($)
+    return { text: headsText() }
+  })
+
+  on('command.run', { command: 'hydra-stats' }, async () => ({ text: statsText() }))
+}
