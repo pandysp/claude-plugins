@@ -1,4 +1,4 @@
-// cc-minimal-tools 0.4.4: written by Claude Code session 7324203b, 2026-11-28
+// cc-minimal-tools 0.4.5: written by Claude Code session 7324203b, 2026-11-28
 // Every main-loop turn is one line: "▸ 12 tool calls so far · ran 9 commands, …"
 // while it runs, with only the call that is running drawn under it, and
 // "▸ 23 tool calls · edited 3 files, …" once it ends. The line sits on the
@@ -15,7 +15,8 @@ const turnEnd = { plugin: 'cc-minimal-tools', key: 'turnEnd' } as const
 const isOpen = { plugin: 'cc-minimal-tools', key: 'isOpen' } as const
 
 // Code Mode wrappers: not counted (the calls they make are, one by one), but
-// fullscreen puts them in its groups, so their turn is recorded all the same.
+// fullscreen puts them in its groups, so they are recorded all the same. They
+// raise no tool.call; turn.step sees them as the model streams them.
 const WRAPPERS = new Set(['REPL', 'Poll'])
 
 // Rows that are the result itself (a chart, a question and its answer) stay
@@ -59,13 +60,15 @@ export const summarize = (calls: readonly Call[], running: boolean): string => {
   return `${total} · ${parts.join(', ')}`
 }
 
-// The turn's drawing from its calls, or null while no call of it can carry
-// the line (none yet, or only wrappers and kept rows).
+// The turn's drawing from its calls, or null while it has nothing to count.
+// The line sits on the newest call, a wrapper included: a script that has made
+// no call yet is still where the work is, and the line must not stay behind
+// on the script before it as well (it was drawn twice).
 function viewOf(turn: TurnLog, running: boolean): TurnEnd | null {
   const counted = turn.calls.filter(c => !WRAPPERS.has(c.tool))
   const foldable = counted.filter(c => !isKept(c.tool))
-  const last = foldable.at(-1)
-  if (!last) return null
+  const last = turn.calls.filter(c => !isKept(c.tool)).at(-1)
+  if (!last || !foldable.length) return null
   return {
     anchor: last.id,
     summary: summarize(counted, running),
@@ -153,11 +156,14 @@ function shortRow($: EngineInterface, e: RenderInput<'ToolUse'>, p: ShortCall) {
 // While a Code Mode script runs, Claude Code draws its current call in two
 // lines that, for file tools, say the same thing ("Writing x.md" over
 // "Write(x.md)"). Drawn instead like its own read rows: what, then the path.
+// Only a call made since the wrapper started counts: one from the script
+// before it is finished, not running.
 const LIVE: Record<string, string> = { Write: 'Writing', Edit: 'Editing', MultiEdit: 'Editing', NotebookEdit: 'Editing', Read: 'Reading', Bash: 'Running' }
 
-async function liveRow($: EngineInterface, e: RenderInput<'ToolUse' | 'ToolGroup'>) {
-  const cur = await read($, current)
-  const call = cur?.calls.filter(c => !WRAPPERS.has(c.tool)).at(-1)
+async function liveRow($: EngineInterface, e: RenderInput<'ToolUse' | 'ToolGroup'>, wrapperId: string | undefined) {
+  const calls = (await read($, current))?.calls ?? []
+  const from = calls.findIndex(c => c.id === wrapperId)
+  const call = from < 0 ? undefined : calls.slice(from + 1).filter(c => !WRAPPERS.has(c.tool)).at(-1)
   const verb = call && LIVE[call.tool]
   const detail = call?.tool === 'Bash' ? (call.cmd && '$ ' + call.cmd) : call?.path && tilde(call.path)
   if (!call || !verb || !detail) return null
@@ -171,6 +177,21 @@ async function liveRow($: EngineInterface, e: RenderInput<'ToolUse' | 'ToolGroup
   )
 }
 
+// Adds a call of the main loop to its turn and moves the turn line onto it.
+async function record($: EngineInterface, call: Call) {
+  let turn: TurnLog | null = null
+  await update($, current, cur => {
+    // One call can raise tool.call more than once; count it once.
+    turn = cur && !cur.calls.some(c => c.id === call.id) ? { ...cur, calls: [...cur.calls, call] } : cur
+    return turn
+  })
+  const t = turn as TurnLog | null
+  if (!t) return
+  await $.state.set({ ...callTurn, id: call.id }, t.turnId)
+  const view = viewOf(t, true)
+  if (view) await $.state.set({ ...turnEnd, id: t.turnId }, view)
+}
+
 export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) await update($, current, () => ({ turnId: e.turnId, calls: [] }))
@@ -180,21 +201,20 @@ export const register: Register = on => {
   on('tool.call', async ($, e, next) => {
     if (e.agentId === undefined) {
       const cmd = (e as { command?: unknown }).command
-      const call: Call = { id: e.tool_use_id, tool: e.tool, path: pathOf(e), cmd: typeof cmd === 'string' ? cmd : undefined }
-      let turn: TurnLog | null = null
-      await update($, current, cur => {
-        // One call can raise tool.call more than once; count it once.
-        turn = cur && !cur.calls.some(c => c.id === call.id) ? { ...cur, calls: [...cur.calls, call] } : cur
-        return turn
-      })
-      const t = turn as TurnLog | null
-      if (t) {
-        await $.state.set({ ...callTurn, id: call.id }, t.turnId)
-        const view = viewOf(t, true)
-        if (view) await $.state.set({ ...turnEnd, id: t.turnId }, view)
-      }
+      await record($, { id: e.tool_use_id, tool: e.tool, path: pathOf(e), cmd: typeof cmd === 'string' ? cmd : undefined })
     }
     return next(e)
+  })
+
+  on('turn.step', async function* ($, e, next) {
+    const it = next(e)[Symbol.asyncIterator]()
+    for (;;) {
+      const r = await it.next()
+      if (r.done) return r.value
+      const c = r.value
+      if (e.agentId === undefined && c.kind === 'tool' && WRAPPERS.has(c.name)) await record($, { id: c.id, tool: c.name })
+      yield c
+    }
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -213,8 +233,18 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     if (e.props.isExpanded || isKept(e.props.tool)) return next(e)
-    if (e.props.tool === 'REPL' && e.props.isRunning) return (await liveRow($, e)) ?? next(e)
     const f = await foldOf($, e.props.tool_use_id)
+    if (WRAPPERS.has(e.props.tool) && e.props.isRunning && !f?.open) {
+      const live = (await liveRow($, e, e.props.tool_use_id)) ?? (await next(e))
+      if (!f || f.view.anchor !== e.props.tool_use_id) return live
+      const { Box } = $.ui.resolve(e)
+      return (
+        <Box flexDirection="column" marginTop={1}>
+          {line($, e, f)}
+          {live}
+        </Box>
+      )
+    }
     const isShort = SHORT.has(e.props.tool) && !e.props.isErrored && !f?.open
     // A row before its tool.call (still streaming) or outside any turn.
     if (!f) return isShort ? shortRow($, e, e.props) : next(e)
@@ -238,24 +268,6 @@ export const register: Register = on => {
     // have no tool.call of their own, so look for the first call this mod saw.
     let f: Fold | null = null
     for (const c of e.props.calls) if (!f) f = await foldOf($, c.tool_use_id)
-    // The live group of a running Code Mode script: only its wrapper so far.
-    const onlyWrappers = e.props.calls.every(c => WRAPPERS.has(c.tool))
-    if (!f && e.props.isActive && onlyWrappers) {
-      // A script that just started and made no call yet that the turn knows:
-      // still the newest work, so it carries the turn line too.
-      const live = (await liveRow($, e)) ?? (await next(e))
-      const turnId = (await read($, current))?.turnId
-      const view = turnId ? (await $.state.get({ ...turnEnd, id: turnId })).value : undefined
-      if (!turnId || !view) return live
-      const { value: open = false } = await $.state.get({ ...isOpen, id: turnId })
-      const { Box } = $.ui.resolve(e)
-      return (
-        <Box flexDirection="column" marginTop={1}>
-          {line($, e, { turnId, view, open })}
-          {live}
-        </Box>
-      )
-    }
     if (!f) return next(e)
     const { Box } = $.ui.resolve(e)
     const view = f.view
@@ -269,7 +281,7 @@ export const register: Register = on => {
     const drawn = f.open
       ? await next({ ...e, props: { ...e.props, isExpanded: true } })
       : isLiveScript
-        ? (await liveRow($, e)) ?? await next(e)
+        ? (await liveRow($, e, e.props.calls.at(-1)?.tool_use_id)) ?? await next(e)
         : e.props.calls.some(c => c.tool_use_id === view.newest && c.isRunning)
           ? await next(e)
           : null

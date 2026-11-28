@@ -1,4 +1,4 @@
-<!-- Written by Claude Code session 7324203b, 2026-11-28; updated for 0.4.4 -->
+<!-- Written by Claude Code session 7324203b, 2026-11-28; updated for 0.4.5 -->
 # cc-minimal-tools
 
 A Claude Code mod that keeps the transcript calm, in the spirit of the pi extension [pi-minimal-tools](https://github.com/pandysp/pi-minimal-tools).
@@ -27,12 +27,13 @@ The agent's text between calls stays visible, as do Claude Code's notices about 
 
 Made for the fullscreen renderer (`/tui fullscreen`). It also folds in classic mode; clicks there are untested (they did nothing in an earlier spike).
 
-## Limits of 0.4.4
+## Limits of 0.4.5
 
 - Failed calls fold like the rest; nothing marks them, and a failed edit still counts as "edited".
 - Turns from before a resume or restart stay unfolded (the mod only knows the calls it saw).
 - Subagent calls are not counted.
 - The Code Mode script itself (`REPL`, `Poll`) is not counted; the calls it makes are (Claude Code hides its row too).
+- A Code Mode script that makes no calls (it only computes or waits) shows nothing under the line; the spinner says it is running.
 
 ## Install
 
