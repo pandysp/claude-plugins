@@ -14,9 +14,9 @@ export type Head = {
   path?: string
 }
 
-// One active head: from a file (ongoing, once, or until a condition), or
-// written by the main assistant for a moment (inline: once or until).
-export type Entry = { name: string; lifetime: 'ongoing' | 'once'; endsWhen?: string; inline?: Head }
+// One active head: from a file (ongoing or once), or written by the main
+// assistant for one check (inline, always once).
+export type Entry = { name: string; lifetime: 'ongoing' | 'once'; inline?: Head }
 
 export type HeadFileResult = { head: Head } | { error: string; path: string }
 
@@ -116,10 +116,6 @@ const REPORTING_GUIDANCE =
 const FINDINGS_SHAPE = '{"findings":[{"action":"steer","reason":"≤120 chars","message":"≤240 chars"}]}'
 const SINGLE_SHAPE = '{"action":"noop|steer","reason":"≤120 chars","message":"≤240 chars, empty if noop"}'
 
-function endNote(endsWhen: string | undefined): string {
-  return endsWhen === undefined ? '' : ` This head ends when: ${endsWhen}. If that is true now, add "done": true to the JSON object; otherwise leave done out.`
-}
-
 function earlierFeedback(context: DeliveryContext): string {
   const visible = {
     lastByThisHead: context.lastByThisHead && { recipient: 'agent', message: context.lastByThisHead.message },
@@ -129,7 +125,7 @@ function earlierFeedback(context: DeliveryContext): string {
 }
 
 // A head without tools: one tool-less fork of the main thread's last request.
-export function judgePrompt(head: Head, context: DeliveryContext, endsWhen?: string): string {
+export function judgePrompt(head: Head, context: DeliveryContext): string {
   return `<system-reminder>${OBSERVER_GUIDANCE}
 
 HEAD INSTRUCTIONS: ${head.instructions}
@@ -139,11 +135,11 @@ ${earlierFeedback(context)}
 Reply with one JSON object, nothing else:
 ${FINDINGS_SHAPE}
 
-Return one entry for each finding you choose to report under this head's instructions, or an empty findings array if there are none.${endNote(endsWhen)} ${DELIVERY_GUIDANCE} You cannot use tools, even if their definitions are visible. You get one model call, with no retry or further turn. Do not start message with ${MESSAGE_PREFIX(head.name)}.</system-reminder>`
+Return one entry for each finding you choose to report under this head's instructions, or an empty findings array if there are none. ${DELIVERY_GUIDANCE} You cannot use tools, even if their definitions are visible. You get one model call, with no retry or further turn. Do not start message with ${MESSAGE_PREFIX(head.name)}.</system-reminder>`
 }
 
 // A head with tools: a forked subagent, which holds the conversation itself.
-export function actPrompt(head: Head, context: DeliveryContext, endsWhen?: string): string {
+export function actPrompt(head: Head, context: DeliveryContext): string {
   const allowance = head.tools === null ? 'the available tools' : `only these tools: ${head.tools.join(', ')}`
   return `<system-reminder>${OBSERVER_GUIDANCE} You may use ${allowance} to check facts or do the work this head's instructions ask for; any other tool call is refused. The main assistant does not see your tool calls or their results. ${REPORTING_GUIDANCE} ${earlierFeedback(context)}
 
@@ -152,10 +148,10 @@ HEAD INSTRUCTIONS: ${head.instructions}
 When finished, reply with one JSON object, nothing else:
 ${SINGLE_SHAPE}
 
-Use noop when there is nothing to report.${endNote(endsWhen)} ${DELIVERY_GUIDANCE} Do not start message with ${MESSAGE_PREFIX(head.name)}.</system-reminder>`
+Use noop when there is nothing to report. ${DELIVERY_GUIDANCE} Do not start message with ${MESSAGE_PREFIX(head.name)}.</system-reminder>`
 }
 
-export type Decision = { steer: string | null; done: boolean } | { error: string }
+export type Decision = { steer: string | null } | { error: string }
 
 // A head's answer: one JSON object (a json fence around it is accepted), in
 // the findings shape (judging) or the single shape (acting). One bad finding
@@ -165,14 +161,12 @@ export function parseDecision(text: string): Decision {
   let value: unknown
   try { value = JSON.parse((fenced?.[1] ?? text).trim()) } catch { return { error: 'the answer must be one JSON object' } }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return { error: 'the answer must be one JSON object' }
-  const v = value as { findings?: unknown; action?: unknown; message?: unknown; done?: unknown }
-  if (v.done !== undefined && typeof v.done !== 'boolean') return { error: 'done must be true or false' }
-  const done = v.done === true
+  const v = value as { findings?: unknown; action?: unknown; message?: unknown }
   if (!('findings' in v)) {
-    if (v.action === 'noop') return { steer: null, done }
+    if (v.action === 'noop') return { steer: null }
     if (v.action !== 'steer') return { error: `action ${JSON.stringify(v.action)} is neither "steer" nor "noop"` }
     const message = typeof v.message === 'string' ? v.message.trim().slice(0, 500) : ''
-    return message ? { steer: message, done } : { error: 'a steer needs a message' }
+    return message ? { steer: message } : { error: 'a steer needs a message' }
   }
   if (!Array.isArray(v.findings)) return { error: 'findings must be an array' }
   const messages: string[] = []
@@ -184,7 +178,7 @@ export function parseDecision(text: string): Decision {
     if (!message) return { error: `finding ${i + 1} has no message` }
     messages.push(message)
   }
-  return { steer: messages.length ? messages.join(' | ') : null, done }
+  return { steer: messages.length ? messages.join(' | ') : null }
 }
 
 export type Usage = { input_tokens: number; output_tokens: number; cache_read_input_tokens: number; cache_creation_input_tokens: number }
@@ -217,7 +211,7 @@ export function parseHeadSet(args: string, known: ReadonlySet<string>): { names:
 
 export const TOOL_DESCRIPTION = `Manage cc-hydra heads: reviewers that read this conversation from the prompt cache while you work and send you feedback before your next model request, as messages that start with [cc-hydra <head>]. They are not the user.
 operation "list": the heads and which are active.
-operation "add": head is a head file's name, or a new name with instructions for a head without a file. lifetime "ongoing" (the default) checks after every step until removed; "once" checks once, at your next step or turn end, and you hear back either way. ends_when is a condition after which the head turns itself off. tools: [] for a head that only judges, a list of tool names, or leave it out for your own tools; only for a head without a file. A head without a file needs lifetime "once" or ends_when.
+operation "add": head is a head file's name, or a new name with instructions for a head without a file. lifetime "ongoing" (the default) checks after every step until removed; "once" checks once, at your next step or turn end, and you hear back either way. tools: [] for a head that only judges, a list of tool names, or leave it out for your own tools; only for a head without a file. A head without a file needs lifetime "once".
 operation "remove": head is the name to turn off.`
 
 export const TOOL_SCHEMA = {
@@ -226,7 +220,6 @@ export const TOOL_SCHEMA = {
     operation: { type: 'string', enum: ['list', 'add', 'remove'] },
     head: { type: 'string', description: 'the head name' },
     lifetime: { type: 'string', enum: ['ongoing', 'once'] },
-    ends_when: { type: 'string', description: 'a condition after which the head turns itself off' },
     instructions: { type: 'string', description: 'for a head without a file: what to check and how much to report' },
     tools: { type: 'array', items: { type: 'string' }, description: 'for a head without a file: [] judges only; names narrow; leave out for your tools' },
   },
@@ -246,17 +239,16 @@ export function parseToolInput(input: Record<string, unknown>, heads: ReadonlyMa
   if (op === 'remove') return { op: 'remove', name }
   const lifetime = input.lifetime ?? 'ongoing'
   if (lifetime !== 'ongoing' && lifetime !== 'once') return { error: 'lifetime must be "ongoing" or "once"' }
-  const endsWhen = typeof input.ends_when === 'string' && input.ends_when.trim() ? input.ends_when.trim() : undefined
-  if (input.ends_when !== undefined && endsWhen === undefined) return { error: 'ends_when must be a non-empty condition' }
-  if (lifetime === 'once' && endsWhen) return { error: 'a once head ends after its check; leave ends_when out' }
+  // Heads that end on a condition were dropped; a caller that still asks hears why.
+  if (input.ends_when !== undefined) return { error: 'ends_when is not supported: use lifetime "once" for one check, or a head file for a head that stays on' }
   const instructions = typeof input.instructions === 'string' ? input.instructions.trim() : ''
   if (!instructions) {
     if (input.tools !== undefined) return { error: 'tools are set in the head file; leave tools out for a head with a file' }
     if (!heads.has(name)) return { error: `no head file named "${name}"; give instructions for a head without a file` }
-    return { op: 'add', entry: { name, lifetime, ...(endsWhen && { endsWhen }) } }
+    return { op: 'add', entry: { name, lifetime } }
   }
   if (heads.has(name)) return { error: `a head file named "${name}" exists; leave instructions out to use it, or pick another name` }
-  if (lifetime === 'ongoing' && !endsWhen) return { error: 'a head without a file needs lifetime "once" or ends_when' }
+  if (lifetime === 'ongoing') return { error: 'a head without a file needs lifetime "once"; write a head file for a head that stays on' }
   let tools: string[] | null = null
   if (input.tools !== undefined) {
     if (!Array.isArray(input.tools) || input.tools.some(t => typeof t !== 'string')) return { error: 'tools must be a list of tool names' }
@@ -265,5 +257,5 @@ export function parseToolInput(input: Record<string, unknown>, heads: ReadonlyMa
     tools = parsed
   }
   const inline: Head = { name, description: 'added by the main assistant', autostart: false, instructions, tools, source: 'inline' }
-  return { op: 'add', entry: { name, lifetime, ...(endsWhen && { endsWhen }), inline } }
+  return { op: 'add', entry: { name, lifetime, inline } }
 }

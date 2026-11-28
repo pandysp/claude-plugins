@@ -136,7 +136,7 @@ test('the hydra tool adds a one-off head; it checks once and reports back even w
   const bad = await $.tool.call({ tool: 'mcp__cc-hydra__hydra', operation: 'add', head: 'ghost', instructions: 'forever' } as never)
   // A refusal reaches the caller as an errored result with the reason.
   expect(bad.isError).toBe(true)
-  expect(bad.text).toContain('needs lifetime "once" or ends_when')
+  expect(bad.text).toContain('a head without a file needs lifetime "once"')
   await $.turn.start({ text: '', turnId: 't1' })
   await $.turn.complete(end('t1'))
   await clock.settle()

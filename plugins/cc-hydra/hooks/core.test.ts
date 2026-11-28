@@ -30,31 +30,32 @@ test('tools: omitted means the main tools, a list narrows, [] judges', async () 
 })
 
 test('answers: findings join into one steer, noop is none, a bad finding rejects all', async () => {
-  expect(parseDecision('{"findings":[{"action":"steer","message":"a"},{"action":"steer","message":"b"}]}')).toEqual({ steer: 'a | b', done: false })
-  expect(parseDecision('{"findings":[]}')).toEqual({ steer: null, done: false })
-  expect(parseDecision('```json\n{"findings":[],"done":true}\n```')).toEqual({ steer: null, done: true })
-  expect(parseDecision('{"action":"noop","reason":"","message":""}')).toEqual({ steer: null, done: false })
-  expect(parseDecision('{"action":"steer","message":"x"}')).toEqual({ steer: 'x', done: false })
+  expect(parseDecision('{"findings":[{"action":"steer","message":"a"},{"action":"steer","message":"b"}]}')).toEqual({ steer: 'a | b' })
+  expect(parseDecision('{"findings":[]}')).toEqual({ steer: null })
+  expect(parseDecision('```json\n{"findings":[]}\n```')).toEqual({ steer: null })
+  expect(parseDecision('{"action":"noop","reason":"","message":""}')).toEqual({ steer: null })
+  expect(parseDecision('{"action":"steer","message":"x"}')).toEqual({ steer: 'x' })
   expect('error' in parseDecision('{"findings":[{"action":"steer","message":"a"},{"action":"print","message":"b"}]}')).toBe(true)
   expect('error' in parseDecision('Sure! {"findings":[]}')).toBe(true)
 })
 
-test('the judging prompt carries the instructions, earlier feedback and the end condition', async () => {
+test('the judging prompt carries the instructions and earlier feedback', async () => {
   const head: Head = { name: 'q', description: 'd', autostart: false, instructions: 'LOOK FOR BUGS', tools: [], source: 'user' }
-  const p = judgePrompt(head, { lastByThisHead: { head: 'q', message: 'old' }, pending: [] }, 'the PR is merged')
+  const p = judgePrompt(head, { lastByThisHead: { head: 'q', message: 'old' }, pending: [] })
   expect(p).toContain('HEAD INSTRUCTIONS: LOOK FOR BUGS')
   expect(p).toContain('"message":"old"')
-  expect(p).toContain('This head ends when: the PR is merged.')
-  expect(judgePrompt(head, { lastByThisHead: null, pending: [] })).not.toContain('ends when')
+  expect(p).not.toMatch(/ends when|done/)
 })
 
-test('the hydra tool: a head without a file needs an end; file heads keep their tools', async () => {
+test('the hydra tool: a head without a file is once; file heads keep their tools; ends_when is refused', async () => {
   const heads = new Map<string, Head>([['q', { name: 'q', description: 'd', autostart: false, instructions: 'i', tools: [], source: 'user' }]])
   expect(parseToolInput({ operation: 'add', head: 'q' }, heads)).toEqual({ op: 'add', entry: { name: 'q', lifetime: 'ongoing' } })
   expect('error' in parseToolInput({ operation: 'add', head: 'new', instructions: 'x' }, heads)).toBe(true)
   expect('error' in parseToolInput({ operation: 'add', head: 'q', tools: ['Read'] }, heads)).toBe(true)
   const once = parseToolInput({ operation: 'add', head: 'new', instructions: 'x', lifetime: 'once', tools: [] }, heads)
   expect('op' in once && once.op === 'add' && once.entry.inline?.tools).toEqual([])
-  expect('error' in parseToolInput({ operation: 'add', head: 'q', lifetime: 'once', ends_when: 'x' }, heads)).toBe(true)
+  for (const input of [{ head: 'q', ends_when: 'x' }, { head: 'new', instructions: 'x', ends_when: 'x' }, { head: 'q', lifetime: 'once', ends_when: 'x' }]) {
+    expect(parseToolInput({ operation: 'add', ...input }, heads)).toEqual({ error: 'ends_when is not supported: use lifetime "once" for one check, or a head file for a head that stays on' })
+  }
   expect(parseToolInput({ operation: 'remove', head: 'q' }, heads)).toEqual({ op: 'remove', name: 'q' })
 })

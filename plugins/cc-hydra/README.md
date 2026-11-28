@@ -1,4 +1,4 @@
-<!-- Written by Claude Code session 55072545, 2026-11-28; test count updated after review fixes -->
+<!-- Written by Claude Code session 55072545, 2026-11-28; test count updated after review fixes; ends_when removed 2026-11-28 -->
 # cc-hydra
 
 A Claude Code mod that adds heads to a session, after the pi extension [pi-hydra](https://github.com/pandysp/pi-hydra). A head is a helper with one job, such as security or quality. It reads the main assistant's conversation while the work goes on and sends a short message when it finds something. The main assistant gets that message before its next model request.
@@ -65,11 +65,7 @@ Any other key makes the file invalid, and the mod says why instead of ignoring i
 
 The status line shows the heads that are on and the cache share, for example `hydra · quality, security · cache 97%`. `CC_HYDRA_HEADS=quality,security` in the environment sets the heads for a session, which helps with `claude -p`. The heads that are on are saved per session.
 
-The main assistant has a `hydra` tool too. It can list heads, add or remove one, and add a head for a moment:
-
-- `lifetime: "once"` checks once, at the next step or the end of the turn, and the main assistant hears back even when the head found nothing.
-- `ends_when` keeps a head on until a condition holds. The head says when it does, and the mod turns it off.
-- A head without a file (`instructions`, optionally `tools`) needs one of these two.
+The main assistant has a `hydra` tool too. It can list heads and add or remove one. With `lifetime: "once"` a head checks once, at the next step or the end of the turn, and the main assistant hears back even when the head found nothing. A head without a file (`instructions`, optionally `tools`) is always `once`. A head that stays on needs a head file.
 
 ## When heads check
 
@@ -114,4 +110,4 @@ claude plugin test plugins/cc-hydra       # 17 tests against a mocked engine
 claude plugin validate plugins/cc-hydra
 ```
 
-`hooks/core.ts` holds the parts without `$`: head files, the check prompts (worded as in pi-hydra, where they were measured) and parsing. `hooks/register.ts` holds the hooks, the queues and delivery.
+`hooks/core.ts` holds the parts without `$`: head files, the check prompts (worded as in pi-hydra, where they were measured) and parsing. `hooks/register.tsx` holds the hooks, the queues and delivery.

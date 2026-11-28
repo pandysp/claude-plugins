@@ -47,7 +47,7 @@ type Lane = { running: boolean; waiting: Snapshot | null }
 type Outcome = 'steer' | 'noop' | 'failed' | 'skipped' | 'aborted'
 // off: the head cannot check in this session and goes off, with a notice
 // for the main assistant when there is one to give.
-type Result = { outcome: Outcome; detail?: string; usage?: Usage; steer?: string; done?: boolean; off?: { notice?: string } }
+type Result = { outcome: Outcome; detail?: string; usage?: Usage; steer?: string; off?: { notice?: string } }
 type Check = { head: string; kind: Snapshot['kind']; at: number; ms: number; outcome: Outcome; detail?: string; usage?: Usage; acting?: true }
 type Saved = { active: Entry[]; checks: Check[]; at: number }
 type Report = { status: string; text: string }
@@ -83,7 +83,7 @@ async function agentOf(id: string | undefined) {
 
 const headOf = (entry: Entry): Head | undefined => entry.inline ?? heads.get(entry.name)
 const entryOf = (name: string): Entry | undefined => active.find(e => e.name === name)
-const label = (e: Entry) => e.name + (e.lifetime === 'once' ? ' (once)' : e.endsWhen ? ' (until)' : '')
+const label = (e: Entry) => e.name + (e.lifetime === 'once' ? ' (once)' : '')
 
 async function readDir($: any, dir: string, source: 'user' | 'project'): Promise<HeadFileResult[]> {
   if (!(await $.fs.exists(dir))) return []
@@ -189,7 +189,7 @@ async function check($: any, entry: Entry, head: Head, kind: Snapshot['kind']): 
   const acting = head.tools === null || head.tools.length > 0
   let r: Result
   try {
-    r = acting ? await act($, head, context, entry.endsWhen) : await judge($, head, context, entry.endsWhen)
+    r = acting ? await act($, head, context) : await judge($, head, context)
   } catch (err) {
     r = { outcome: 'failed', detail: `the check was refused: ${String(err)}` }
   }
@@ -209,15 +209,12 @@ async function check($: any, entry: Entry, head: Head, kind: Snapshot['kind']): 
       skipped: `its one-off check did not run (${r.detail}).`,
       steer: '',
     }[r.outcome])
-  } else if (r.done && entry.endsWhen) {
-    active = active.filter(e => e !== entry)
-    await notice($, head.name, `its end condition is met (${entry.endsWhen}); the head is off.`)
   }
   await save($)
 }
 
-async function judge($: any, head: Head, context: Parameters<typeof judgePrompt>[1], endsWhen: string | undefined): Promise<Result> {
-  const r = await $.model.fork({ prompt: judgePrompt(head, context, endsWhen) })
+async function judge($: any, head: Head, context: Parameters<typeof judgePrompt>[1]): Promise<Result> {
+  const r = await $.model.fork({ prompt: judgePrompt(head, context) })
   if (!r.isAnswered) {
     if (r.reason === 'nothing-to-fork') return { outcome: 'skipped', detail: 'nothing to fork yet' }
     if (r.reason === 'aborted') return { outcome: 'aborted', detail: 'the turn was interrupted', usage: r.usage }
@@ -229,7 +226,7 @@ async function judge($: any, head: Head, context: Parameters<typeof judgePrompt>
 
 // A head with tools runs as a forked subagent; its report comes back through
 // agent.report, which takes it before the main assistant sees it.
-async function act($: any, head: Head, context: Parameters<typeof actPrompt>[1], endsWhen: string | undefined): Promise<Result> {
+async function act($: any, head: Head, context: Parameters<typeof actPrompt>[1]): Promise<Result> {
   if (head.tools) {
     const have = ((await $.tool.list()) as { name: string }[]).map(t => t.name)
     // In Code Mode the tools live inside REPL scripts, not in this list.
@@ -245,7 +242,7 @@ async function act($: any, head: Head, context: Parameters<typeof actPrompt>[1],
   // The agent is known (agents) before the spawn counts as answered, so the
   // tool guard and the report hand-off never miss its first call.
   const starting = (async () => {
-    const s = await $.agent.spawn({ subagentType: 'fork', description: `cc-hydra ${head.name}`, prompt: actPrompt(head, context, endsWhen) })
+    const s = await $.agent.spawn({ subagentType: 'fork', description: `cc-hydra ${head.name}`, prompt: actPrompt(head, context) })
     if (s && typeof s === 'object' && 'agentId' in s && s.agentId) agents.set(s.agentId, { head, usage, done })
     return s
   })()
@@ -278,7 +275,7 @@ async function act($: any, head: Head, context: Parameters<typeof actPrompt>[1],
 function decide(text: string, usage: Usage): Result {
   const d = parseDecision(text)
   if ('error' in d) return { outcome: 'failed', detail: `${d.error}: ${JSON.stringify(text.slice(0, 160))}`, usage }
-  return d.steer === null ? { outcome: 'noop', usage, done: d.done } : { outcome: 'steer', steer: d.steer, usage, done: d.done }
+  return d.steer === null ? { outcome: 'noop', usage } : { outcome: 'steer', steer: d.steer, usage }
 }
 
 // Hydra speaks for a head only when the head cannot: an end it did not say.
@@ -325,7 +322,7 @@ function headRows(): HeadRow[] {
       description: h.description,
       where: h.source === 'project' ? 'project' : h.source === 'inline' ? 'no file' : '',
       tools: h.tools === null ? "the main assistant's tools" : h.tools.length ? h.tools.join(', ') : '',
-      life: !e ? '' : e.lifetime === 'once' ? 'once' : e.endsWhen ? `until: ${e.endsWhen}` : '',
+      life: e?.lifetime === 'once' ? 'once' : '',
       isOn: !!e,
     }
   })
@@ -347,7 +344,7 @@ function headsText(): string {
     const e = entryOf(n)
     const h = (e && headOf(e)) ?? heads.get(n)!
     const tools = h.tools === null ? ' · tools: the main assistant\'s' : h.tools.length ? ` · tools: ${h.tools.join(', ')}` : ''
-    const life = !e ? '' : e.lifetime === 'once' ? ' · once' : e.endsWhen ? ` · until: ${e.endsWhen}` : ''
+    const life = e?.lifetime === 'once' ? ' · once' : ''
     const where = h.source === 'project' ? ' (project)' : h.source === 'inline' ? ' (no file)' : ''
     return `${e ? '●' : '○'} ${n.padEnd(width)}  ${h.description}${where}${tools}${life}`
   })
@@ -407,7 +404,7 @@ async function toolRun($: any, input: Record<string, unknown>, by: string): Prom
   $.ui.log(`${by} turned on ${label(op.entry)}`)
   const when = op.entry.lifetime === 'once'
     ? 'It checks once, at your next step or turn end, and you hear back either way.'
-    : 'It checks after your steps and at turn end until it is removed' + (op.entry.endsWhen ? ' or its end condition holds.' : '.')
+    : 'It checks after your steps and at turn end until it is removed.'
   return { result: `${op.entry.name} is on. ${when}\n\n${headsText()}` }
 }
 
