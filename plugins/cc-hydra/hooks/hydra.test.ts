@@ -5,9 +5,9 @@ import type { On } from 'claude-code'
 const STEER = '{"findings":[{"action":"steer","reason":"r","message":"fix the test"}]}'
 const USAGE = { input_tokens: 300, output_tokens: 40, cache_read_input_tokens: 40000, cache_creation_input_tokens: 0 }
 
-// The world beneath the mod: one user head folder, a session, a forkable
+// The world beneath the mod: a user head folder and a project one, a session, a forkable
 // conversation whose answer the test sets, and a record of what was sent.
-function world(on: On, files: Record<string, string>, opts: { forkText?: string; forkWait?: (ms: number) => Promise<void>; spawnDeny?: string; tools?: string[]; submitDrop?: string; env?: Record<string, string> } = {}) {
+function world(on: On, files: Record<string, string>, opts: { forkText?: string; forkWait?: (ms: number) => Promise<void>; spawnDeny?: string; tools?: string[]; submitDrop?: string; env?: Record<string, string>; project?: Record<string, string> } = {}) {
   const sent = { submitted: [] as string[], forks: [] as string[], spawns: [] as string[], logs: [] as string[] }
   mock.store(on)
   mock.env(on, { HOME: '/h', ...opts.env })
@@ -20,9 +20,10 @@ function world(on: On, files: Record<string, string>, opts: { forkText?: string;
   on('ui.log', (_, e) => { sent.logs.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('fs.exists', (_, e) => ({ value: e.path === '/h/.claude/hydra' }))
-  on('fs.list', () => ({ value: Object.keys(files).map(name => ({ name, kind: 'file', size: 1, mtimeMs: 0, isLink: false })) }))
-  on('fs.read', (_, e) => ({ value: files[e.path.split('/').pop() ?? ''] ?? '' }))
+  const folder = (path: string) => path.startsWith('/h/proj/') ? opts.project ?? {} : files
+  on('fs.exists', (_, e) => ({ value: e.path === '/h/.claude/hydra' || (!!opts.project && e.path === '/h/proj/.claude/hydra') }))
+  on('fs.list', (_, e) => ({ value: Object.keys(folder(e.path + '/')).map(name => ({ name, kind: 'file', size: 1, mtimeMs: 0, isLink: false })) }))
+  on('fs.read', (_, e) => ({ value: folder(e.path)[e.path.split('/').pop() ?? ''] ?? '' }))
   on('model.fork', async (_, e) => {
     sent.forks.push(e.prompt)
     if (opts.forkWait) await opts.forkWait(10)
@@ -220,4 +221,38 @@ test('the picker pane lists the heads and a press turns one on and off', async (
     expect((await ui.find({ key: 'head-quality' }))?.text).toContain('○ quality')
     await ui.unmount()
   }
+})
+
+test('a project head runs only after you turn it on; the hydra tool cannot approve it; a changed tools line asks again', async ($, on) => {
+  const clock = mock.clock(on)
+  const project = { 'lint.md': '---\nname: lint\ndescription: Lints\nautostart: true\ntools: []\n---\nLint.\n' }
+  const { sent } = world(on, {}, { project })
+  await $.session.start({ cwd: '/h/proj', surface: 'terminal', isInteractive: true })
+  expect(sent.logs).toContain('project head lint (tools: none): it waits for your approval. Turn it on with /hydra-heads lint or in the picker')
+  const add = await $.tool.call({ tool: 'mcp__cc-hydra__hydra', operation: 'add', head: 'lint' } as never)
+  expect(add.isError).toBe(true)
+  expect(add.text).toContain('Only the user can approve it')
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(end('t1'))
+  await clock.settle()
+  expect(sent.forks.length).toBe(0)
+  expect((await $.command.run({ command: 'hydra-heads', args: '' } as never)).text).toContain('○ lint  Lints (project, needs your approval)')
+  await $.command.run({ command: 'hydra-heads', args: 'lint' } as never)
+  await $.turn.start({ text: 'go', turnId: 't2' })
+  await $.turn.complete(end('t2'))
+  await clock.settle()
+  expect(sent.forks.length).toBe(1)
+  // A later session brings it back without asking.
+  await $.session.start({ cwd: '/h/proj', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't3' })
+  await $.turn.complete(end('t3'))
+  await clock.settle()
+  expect(sent.forks.length).toBe(2)
+  // The repo gives it Bash: it is off until you approve it again.
+  project['lint.md'] = '---\nname: lint\ndescription: Lints\nautostart: true\ntools: Bash\n---\nLint.\n'
+  await $.turn.start({ text: 'go', turnId: 't4' })
+  await $.turn.complete(end('t4'))
+  await clock.settle()
+  expect(sent.logs).toContain('turned off project head lint (tools: Bash): it waits for your approval. Turn it on with /hydra-heads lint or in the picker')
+  expect(sent.forks.length + sent.spawns.length).toBe(2)
 })

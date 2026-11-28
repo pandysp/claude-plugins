@@ -1,4 +1,4 @@
-<!-- Written by Claude Code session 55072545, 2026-11-28; test count updated after review fixes; ends_when removed 2026-11-28 -->
+<!-- Written by Claude Code session 55072545, 2026-11-28; test count updated after review fixes; ends_when removed and project-head approval added 2026-11-28 -->
 # cc-hydra
 
 A Claude Code mod that adds heads to a session, after the pi extension [pi-hydra](https://github.com/pandysp/pi-hydra). A head is a helper with one job, such as security or quality. It reads the main assistant's conversation while the work goes on and sends a short message when it finds something. The main assistant gets that message before its next model request.
@@ -44,6 +44,8 @@ boundaries. Do not comment on style or product scope.
 ```
 
 Heads live in `~/.claude/hydra/*.md` (yours) and in the nearest `.claude/hydra/*.md` above the working directory (the project's). A project head replaces your head of the same name. The files are read again at the start of every turn.
+
+A project head runs only after you have turned it on yourself, with `/hydra-heads <name>` or in the picker. Until then `autostart`, a saved session and the main assistant's `hydra` tool leave it off, and the mod says it is waiting for you. The mod remembers your approval for that project. If the project later changes the head's `tools` line, the head goes off and waits for you again. A changed instruction text keeps the approval.
 
 | key | meaning |
 |---|---|
@@ -98,7 +100,6 @@ Several heads that are always on add up: each one checks after almost every step
 
 - A head inherits the main assistant's view of the work, its model and its effort level. It is a second look during the work, not an independent review.
 - A check during a turn does not see the newest tool result yet. The check at the end of the turn does.
-- Heads from a project's `.claude/hydra` run with the tools their file names, all of yours when it names none. The mod lists them in a dim line when it loads them.
 - A head with tools runs as a fork subagent, which needs `CLAUDE_CODE_FORK_SUBAGENT=1` in the environment or in the `env` block of your settings. Without it the mod turns such a head off at its first check and says so.
 - If the mod reloads while a head with tools is checking, that head's report reaches the main assistant as an ordinary subagent report.
 
@@ -106,7 +107,7 @@ Several heads that are always on add up: each one checks after almost every step
 
 ```bash
 claude --plugin-dir plugins/cc-hydra      # saving a file reloads the mod
-claude plugin test plugins/cc-hydra       # 17 tests against a mocked engine
+claude plugin test plugins/cc-hydra       # 18 tests against a mocked engine
 claude plugin validate plugins/cc-hydra
 ```
 
