@@ -20,7 +20,9 @@
 // cost the next check 14.6k fresh tokens; at run end the fork read it all).
 // So after a step that added more than BIG_STEP tokens, heads wait one step.
 // A one-off head checks at the very next step or run end, whichever is first.
+import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
+import type { HeadRow } from '../types'
 import {
   actPrompt, cacheShare, judgePrompt, mergeHeads, MESSAGE_PREFIX, parseDecision, parseHeadFile, parseHeadSet,
   parseToolInput, sumUsage, TOOL_DESCRIPTION, TOOL_SCHEMA, toolAllowed, toolNamed,
@@ -34,6 +36,9 @@ const SESSIONS_KEPT = 100
 const CHECKS_KEPT = 200
 const TOOL = 'mcp__cc-hydra__hydra'
 const BIG_STEP = 4096
+const PANE = 'cc-hydra-heads'
+// The picker's rows. Change the tag when HeadRow changes: a reload keeps the old value.
+const rows = atom({ plugin: 'cc-hydra', key: 'rows' } as const, [], { shape: 'rows-1' })
 // A head with tools whose report never comes back fails after this long.
 const REPORT_TIMEOUT_MS = 15 * 60 * 1000
 
@@ -107,6 +112,7 @@ async function discover($: any): Promise<void> {
   if (fromProject.length) tell($, `project heads from ${projectDir}: ${fromProject.map(h => h.name + (h.tools === null ? ' (all tools)' : h.tools.length ? ` (tools: ${h.tools.join(', ')})` : '')).join(', ')}`)
   for (const h of fromProject) if (user.some(u => 'head' in u && u.head.name === h.name)) tell($, `the project's ${h.name} head replaces yours`)
   for (const e of active.filter(e => e.inline && heads.has(e.name))) tell($, `a head file named ${e.name} appeared; the head without a file keeps the name until it ends`)
+  await update($, rows, () => headRows())
   const gone = active.filter(e => !headOf(e))
   if (gone.length) {
     active = active.filter(e => headOf(e))
@@ -133,6 +139,7 @@ async function save($: any): Promise<void> {
   all[sessionId] = { active, checks: checks.slice(-CHECKS_KEPT), at: Date.now() }
   const kept = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, SESSIONS_KEPT)
   await $.store.set('sessions', Object.fromEntries(kept))
+  await update($, rows, () => headRows())
   status($)
 }
 
@@ -308,6 +315,30 @@ function delivered(via: 'append' | 'submit'): void {
   pending = pending.filter(p => p.via !== via)
 }
 
+function headRows(): HeadRow[] {
+  const names = [...new Set([...heads.keys(), ...active.map(e => e.name)])].sort()
+  return names.map(n => {
+    const e = entryOf(n)
+    const h = (e && headOf(e)) ?? heads.get(n)!
+    return {
+      name: n,
+      description: h.description,
+      where: h.source === 'project' ? 'project' : h.source === 'inline' ? 'no file' : '',
+      tools: h.tools === null ? "the main assistant's tools" : h.tools.length ? h.tools.join(', ') : '',
+      life: !e ? '' : e.lifetime === 'once' ? 'once' : e.endsWhen ? `until: ${e.endsWhen}` : '',
+      isOn: !!e,
+    }
+  })
+}
+
+// The picker's press: a head with a file goes on or off; a head without a
+// file only goes off (it has no file to come back from).
+async function toggle($: any, name: string): Promise<void> {
+  if (entryOf(name)) { active = active.filter(e => e.name !== name); armed.delete(name) }
+  else if (heads.has(name)) active = [...active, { name, lifetime: 'ongoing' }]
+  await save($)
+}
+
 function headsText(): string {
   const names = [...new Set([...heads.keys(), ...active.map(e => e.name)])].sort()
   if (!names.length) return 'No heads found. Put head files in ~/.claude/hydra/ (yours) or .claude/hydra/ (the project\'s): see the cc-hydra README.'
@@ -353,7 +384,7 @@ function statsText(): string {
   return lines.join('\n')
 }
 
-async function toolRun($: any, input: Record<string, unknown>): Promise<{ result: string } | { deny: string }> {
+async function toolRun($: any, input: Record<string, unknown>, by: string): Promise<{ result: string } | { deny: string }> {
   await discover($)
   const op = parseToolInput(input, heads)
   if ('error' in op) return { deny: `cc-hydra: ${op.error}. Nothing changed.` }
@@ -363,7 +394,7 @@ async function toolRun($: any, input: Record<string, unknown>): Promise<{ result
     active = active.filter(e => e.name !== op.name)
     armed.delete(op.name)
     await save($)
-    $.ui.log(`the main assistant turned off ${op.name}`)
+    $.ui.log(`${by} turned off ${op.name}`)
     return { result: `${op.name} is off.\n\n${headsText()}` }
   }
   const lane = lanes.get(op.entry.name)
@@ -373,7 +404,7 @@ async function toolRun($: any, input: Record<string, unknown>): Promise<{ result
   active = [...active.filter(e => e.name !== op.entry.name), op.entry]
   if (op.entry.lifetime === 'once') armed.add(op.entry.name)
   await save($)
-  $.ui.log(`the main assistant turned on ${label(op.entry)}`)
+  $.ui.log(`${by} turned on ${label(op.entry)}`)
   const when = op.entry.lifetime === 'once'
     ? 'It checks once, at your next step or turn end, and you hear back either way.'
     : 'It checks after your steps and at turn end until it is removed' + (op.entry.endsWhen ? ' or its end condition holds.' : '.')
@@ -485,13 +516,35 @@ export const register: Register = (on) => {
     return { consumed: `cc-hydra delivers the ${agent.head.name} head's findings itself` }
   }).catch(($, e, next) => next.called || !agents.has(e.agentId) ? next(e) : { consumed: 'cc-hydra: a head report could not be handled' })
 
-  on('tool.run', { tool: new RegExp(`^${TOOL}$`) }, async ($, e) => toolRun($, e as unknown as Record<string, unknown>))
+  on('tool.run', { tool: new RegExp(`^${TOOL}$`) }, async ($, e) => {
+    const head = e.agentId === undefined ? undefined : (await agentOf(e.agentId))?.head.name
+    return toolRun($, e as unknown as Record<string, unknown>, head ? `the ${head} head` : 'the main assistant')
+  })
     .catch(() => ({ deny: 'cc-hydra: the hydra tool failed; see the debug log' }))
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const list = await read($, rows)
+    return (
+      <Box flexDirection="column">
+        {list.length === 0 && <Text dimColor>No heads found. Put head files in ~/.claude/hydra/ or .claude/hydra/.</Text>}
+        {list.map((r, i) => (
+          <Button key={`head-${r.name}`} {...(i < 9 && { hotkey: String(i + 1) })} onPress={() => { void toggle($, r.name) }}>
+            {i < 9 ? `${i + 1} ` : '  '}{r.isOn ? '● ' : '○ '}{r.name} <Text dimColor>{[r.description, r.where, r.tools && `tools: ${r.tools}`, r.life].filter(Boolean).join(' · ')}</Text>
+          </Button>
+        ))}
+        <Text dimColor>Press a head, or its number, to turn it on or off.</Text>
+      </Box>
+    )
+  })
 
   on('command.run', { command: 'hydra-heads' }, async ($, e) => {
     await discover($)
     const args = e.args.trim()
-    if (!args) return { text: headsText() + '\n\nSet them with /hydra-heads quality,security · clear with /hydra-heads none' }
+    if (!args) {
+      const { isPlaced } = await $.ui.open({ id: PANE, title: 'cc-hydra heads', focus: true })
+      return { text: headsText() + (isPlaced ? '\n\nPick heads in the cc-hydra pane, or set them with /hydra-heads quality,security · /hydra-heads none' : '\n\nSet them with /hydra-heads quality,security · clear with /hydra-heads none') }
+    }
     const set = parseHeadSet(args, new Set(heads.keys()))
     if ('error' in set) return { text: `cc-hydra: ${set.error}\n\n${headsText()}` }
     active = set.names.map(name => ({ name, lifetime: 'ongoing' as const }))

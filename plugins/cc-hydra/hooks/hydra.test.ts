@@ -7,10 +7,10 @@ const USAGE = { input_tokens: 300, output_tokens: 40, cache_read_input_tokens: 4
 
 // The world beneath the mod: one user head folder, a session, a forkable
 // conversation whose answer the test sets, and a record of what was sent.
-function world(on: On, files: Record<string, string>, opts: { forkText?: string; forkWait?: (ms: number) => Promise<void>; spawnDeny?: string; tools?: string[]; submitDrop?: string } = {}) {
+function world(on: On, files: Record<string, string>, opts: { forkText?: string; forkWait?: (ms: number) => Promise<void>; spawnDeny?: string; tools?: string[]; submitDrop?: string; env?: Record<string, string> } = {}) {
   const sent = { submitted: [] as string[], forks: [] as string[], spawns: [] as string[], logs: [] as string[] }
   mock.store(on)
-  mock.env(on, { HOME: '/h' })
+  mock.env(on, { HOME: '/h', ...opts.env })
   const session = mock.session(on)
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__cc-hydra__${e.name}` } }))
@@ -19,6 +19,7 @@ function world(on: On, files: Record<string, string>, opts: { forkText?: string;
   on('session.cwd', () => ({ value: '/h/proj' }))
   on('ui.log', (_, e) => { sent.logs.push(e.text); return { value: undefined } })
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('fs.exists', (_, e) => ({ value: e.path === '/h/.claude/hydra' }))
   on('fs.list', () => ({ value: Object.keys(files).map(name => ({ name, kind: 'file', size: 1, mtimeMs: 0, isLink: false })) }))
   on('fs.read', (_, e) => ({ value: files[e.path.split('/').pop() ?? ''] ?? '' }))
@@ -195,4 +196,28 @@ test('a one-off add does not replace a head that is on for good', async ($, on) 
   const list = await $.command.run({ command: 'hydra-heads', args: '' } as never)
   expect(list.text).toContain('● quality')
   expect(sent.submitted).toEqual([])
+})
+
+test('the picker pane lists the heads and a press turns one on and off', async ($, on) => {
+  const clock = mock.clock(on)
+  world(on, { 'quality.md': judge, 'reader.md': reader }, { env: { CC_HYDRA_HEADS: 'none' } })
+  await $.session.start({ cwd: '/h/proj', surface: 'terminal', isInteractive: true })
+  const opened = await $.command.run({ command: 'hydra-heads', args: '' } as never)
+  expect(opened.text).toContain('Pick heads in the cc-hydra pane')
+  const PANE = { plugin: 'cc-hydra', component: 'Pane', requestId: 'cc-hydra-heads', props: { title: 'cc-hydra heads', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} } } as const
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ key: 'head-quality' }))?.text).toContain('○ quality')
+    await ui.press({ key: 'head-quality' })
+    await clock.settle()
+    expect((await ui.find({ key: 'head-quality' }))?.text).toContain('● quality')
+    expect((await $.command.run({ command: 'hydra-heads', args: 'none' } as never)).text).toContain('○ quality')
+    await ui.press({ key: 'head-quality' })
+    await clock.settle()
+    expect((await $.command.run({ command: 'hydra-heads', args: '' } as never)).text).toContain('● quality')
+    await ui.press({ key: 'head-quality' })
+    await clock.settle()
+    expect((await ui.find({ key: 'head-quality' }))?.text).toContain('○ quality')
+    await ui.unmount()
+  }
 })

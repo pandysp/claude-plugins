@@ -6,5 +6,6 @@
     "name": "Andreas Spannagel"
   },
   "homepage": "https://github.com/pandysp/claude-plugins",
-  "license": "MIT"
+  "license": "MIT",
+  "types": "./types/index.d.ts"
 }

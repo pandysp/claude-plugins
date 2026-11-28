@@ -21,14 +21,14 @@ A head does not get a summary of the work or a briefing. It sends the main assis
 
 Then `/reload-plugins` or start a new session. Needs Claude Code 2.1.332 or later.
 
-The mod comes with five example heads (quality, security, simplifier, api-design, navigator, taken from pi-hydra). Copy the ones you want:
+The mod comes with seven example heads, taken from pi-hydra: quality, security, simplifier, api-design and navigator judge. foreman (tools: hydra, read, write) turns heads on and off to match the work, and tuner (tools: read, write, edit) sharpens the other head files when you dismiss their findings. Copy the ones you want:
 
 ```bash
 mkdir -p ~/.claude/hydra
 cp ~/.claude/plugins/marketplaces/pandysp/plugins/cc-hydra/heads/*.md ~/.claude/hydra/
 ```
 
-No head starts by itself. Turn heads on with `/hydra-heads quality,security`, or add `autostart: true` to a head file.
+No head starts by itself. Turn heads on with `/hydra-heads`, or add `autostart: true` to a head file.
 
 ## Head files
 
@@ -58,7 +58,7 @@ Any other key makes the file invalid, and the mod says why instead of ignoring i
 
 | command | what it does |
 |---|---|
-| `/hydra-heads` | list the heads and which are on |
+| `/hydra-heads` | list the heads and open the picker: a side pane where a press (or the head's number) turns a head on or off |
 | `/hydra-heads quality,security` | set the heads that are on |
 | `/hydra-heads none` | turn all heads off |
 | `/hydra-stats` | checks, messages sent, failures, and how much of the heads' input came from the cache |
@@ -105,13 +105,12 @@ Several heads that are always on add up: each one checks after almost every step
 - Heads from a project's `.claude/hydra` run with the tools their file names, all of yours when it names none. The mod lists them in a dim line when it loads them.
 - A head with tools runs as a fork subagent, which needs `CLAUDE_CODE_FORK_SUBAGENT=1` in the environment or in the `env` block of your settings. Without it the mod turns such a head off at its first check and says so.
 - If the mod reloads while a head with tools is checking, that head's report reaches the main assistant as an ordinary subagent report.
-- There is no picker yet: `/hydra-heads` takes names.
 
 ## Development
 
 ```bash
 claude --plugin-dir plugins/cc-hydra      # saving a file reloads the mod
-claude plugin test plugins/cc-hydra       # 16 tests against a mocked engine
+claude plugin test plugins/cc-hydra       # 17 tests against a mocked engine
 claude plugin validate plugins/cc-hydra
 ```
 
