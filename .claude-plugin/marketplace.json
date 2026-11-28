@@ -12,7 +12,13 @@
       "description": "Get an independent review through the strongest available channel before presenting non-trivial reasoning to the user.",
       "source": "./plugins/second-opinion",
       "category": "workflow",
-      "keywords": ["review", "second-opinion", "peer-review", "validation", "critique"],
+      "keywords": [
+        "review",
+        "second-opinion",
+        "peer-review",
+        "validation",
+        "critique"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -22,7 +28,13 @@
       "description": "Honest self-assessment before shipping. With --fix, fix and reassess until no autofixable issues remain; keep blocked work visible.",
       "source": "./plugins/preflight",
       "category": "workflow",
-      "keywords": ["reflect", "review", "assessment", "quality", "self-check"],
+      "keywords": [
+        "reflect",
+        "review",
+        "assessment",
+        "quality",
+        "self-check"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -32,7 +44,14 @@
       "description": "Black-box verification of any agent output: code, documents, presentations, reports, configs. Examine from the consumer's perspective and show evidence.",
       "source": "./plugins/verify-result",
       "category": "workflow",
-      "keywords": ["verify", "test", "end-to-end", "proof", "evidence", "black-box"],
+      "keywords": [
+        "verify",
+        "test",
+        "end-to-end",
+        "proof",
+        "evidence",
+        "black-box"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -42,7 +61,14 @@
       "description": "Identify and verify unverified claims in the agent's own responses before presenting them as conclusions.",
       "source": "./plugins/verify-claims",
       "category": "workflow",
-      "keywords": ["verify", "claims", "proof", "evidence", "accuracy", "confabulation"],
+      "keywords": [
+        "verify",
+        "claims",
+        "proof",
+        "evidence",
+        "accuracy",
+        "confabulation"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -52,7 +78,13 @@
       "description": "Systematically identify how a plan or design could fail before committing to it.",
       "source": "./plugins/pre-mortem",
       "category": "workflow",
-      "keywords": ["risk", "failure", "pre-mortem", "analysis", "detection"],
+      "keywords": [
+        "risk",
+        "failure",
+        "pre-mortem",
+        "analysis",
+        "detection"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -62,7 +94,13 @@
       "description": "Generate multiple strong design options with explicit tradeoff profiles, anchored against at least two ideal target architectures.",
       "source": "./plugins/design-options",
       "category": "workflow",
-      "keywords": ["design", "architecture", "options", "tradeoffs", "targets"],
+      "keywords": [
+        "design",
+        "architecture",
+        "options",
+        "tradeoffs",
+        "targets"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -72,7 +110,14 @@
       "description": "Before flipping a previously-stated position under pressure, restate its strongest form and the goal it served, then check whether the trigger refutes the core on the same goal, not just a decorative argument or a different axis.",
       "source": "./plugins/steel-man-own-position",
       "category": "workflow",
-      "keywords": ["steel-man", "position", "lean", "pushback", "capitulation", "resilience"],
+      "keywords": [
+        "steel-man",
+        "position",
+        "lean",
+        "pushback",
+        "capitulation",
+        "resilience"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -82,7 +127,13 @@
       "description": "Talk to other agent sessions in the open through a shared board of plain files: post, see what's new, and find the posts that affect your task, rated by Jev in Pi with a grep fallback elsewhere.",
       "source": "./plugins/agent-board",
       "category": "workflow",
-      "keywords": ["agents", "coordination", "message-board", "multi-agent", "jev"],
+      "keywords": [
+        "agents",
+        "coordination",
+        "message-board",
+        "multi-agent",
+        "jev"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -92,7 +143,14 @@
       "description": "Surface what I think we're doing before acting on it. Produces a structured manifest exposing every silent commitment so the user can correct course before any artifact is produced.",
       "source": "./plugins/align",
       "category": "workflow",
-      "keywords": ["align", "manifest", "interpretation", "shared-understanding", "fabrication", "preflight"],
+      "keywords": [
+        "align",
+        "manifest",
+        "interpretation",
+        "shared-understanding",
+        "fabrication",
+        "preflight"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -102,7 +160,14 @@
       "description": "Audit error handling for silent failures, inadequate feedback, and inappropriate fallbacks using one canonical methodology and the strongest isolated reviewer available.",
       "source": "./plugins/silent-failures",
       "category": "workflow",
-      "keywords": ["error-handling", "silent-failures", "audit", "review", "fallback", "debugging"],
+      "keywords": [
+        "error-handling",
+        "silent-failures",
+        "audit",
+        "review",
+        "fallback",
+        "debugging"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -112,7 +177,15 @@
       "description": "Map the terrain before designing: locate, trace, pattern, constrain. Used before any substantive design or planning step. Output is mostly for the agent's grounding; only surprises and hard constraints surface to the user.",
       "source": "./plugins/explore",
       "category": "workflow",
-      "keywords": ["explore", "terrain", "discovery", "context", "grounding", "pre-design", "exploration"],
+      "keywords": [
+        "explore",
+        "terrain",
+        "discovery",
+        "context",
+        "grounding",
+        "pre-design",
+        "exploration"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -122,7 +195,14 @@
       "description": "Surface and resolve underspecified decisions before designing. Asks targeted questions about scope, edge behavior, trade-offs, integration, constraints, and audience (with defaults), so design choices aren't silently locked around hidden assumptions.",
       "source": "./plugins/clarify",
       "category": "workflow",
-      "keywords": ["clarify", "questions", "ambiguity", "synthesis", "pre-design", "underspecified"],
+      "keywords": [
+        "clarify",
+        "questions",
+        "ambiguity",
+        "synthesis",
+        "pre-design",
+        "underspecified"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -132,7 +212,14 @@
       "description": "Surfaces a session's durable lessons before they fade, each with the instructions, memory, project note, or ticket it would be saved to, and writes only what the user approves.",
       "source": "./plugins/reflect",
       "category": "workflow",
-      "keywords": ["reflect", "lessons", "retro", "memory", "session-end", "post-mortem"],
+      "keywords": [
+        "reflect",
+        "lessons",
+        "retro",
+        "memory",
+        "session-end",
+        "post-mortem"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -142,7 +229,13 @@
       "description": "Runs a team of agent sessions in agent-manager the way a chief of staff runs an organisation: one top session, one manager per group, and sessions that do the work, with briefings, tracking and follow-up at every level.",
       "source": "./plugins/manage-agents",
       "category": "workflow",
-      "keywords": ["agents", "delegation", "agent-manager", "chief-of-staff", "orchestration"],
+      "keywords": [
+        "agents",
+        "delegation",
+        "agent-manager",
+        "chief-of-staff",
+        "orchestration"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -152,7 +245,14 @@
       "description": "Write a durable handoff for work that's about to ship: structured PR descriptions, summaries, memos, or memory notes. Tells the next reader what was built, why, what changed, and what's next, without forcing them to dig through the diff.",
       "source": "./plugins/handoff",
       "category": "workflow",
-      "keywords": ["handoff", "pr-description", "summary", "documentation", "wrap-up", "ship"],
+      "keywords": [
+        "handoff",
+        "pr-description",
+        "summary",
+        "documentation",
+        "wrap-up",
+        "ship"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -162,7 +262,13 @@
       "description": "Write the implementation spec (context, approach, files to modify, utilities to reuse, and verification) that drives execution after design is chosen.",
       "source": "./plugins/spec",
       "category": "workflow",
-      "keywords": ["spec", "implementation-plan", "scope", "design", "pre-execution"],
+      "keywords": [
+        "spec",
+        "implementation-plan",
+        "scope",
+        "design",
+        "pre-execution"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -172,7 +278,15 @@
       "description": "Write code, comments, tests, or commit messages that read as if the project's own maintainer wrote them, so a contribution is accepted as native rather than rejected as foreign. A foreign-looking patch is a cost to the maintainer even when it's correct.",
       "source": "./plugins/understudy",
       "category": "workflow",
-      "keywords": ["understudy", "style", "house-style", "idiom", "contribution", "maintainer", "seamless"],
+      "keywords": [
+        "understudy",
+        "style",
+        "house-style",
+        "idiom",
+        "contribution",
+        "maintainer",
+        "seamless"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -182,7 +296,14 @@
       "description": "Explain things in plain, jargon-free language, as if the reader has no idea what you are talking about, leading with why it matters to the reader, without talking down.",
       "source": "./plugins/plain-language",
       "category": "workflow",
-      "keywords": ["writing", "plain-language", "jargon", "explain", "clarity", "root-cause"],
+      "keywords": [
+        "writing",
+        "plain-language",
+        "jargon",
+        "explain",
+        "clarity",
+        "root-cause"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -192,7 +313,15 @@
       "description": "Route Claude Code's auto-created git worktrees through worktrunk so background and --worktree sessions inherit project hooks (env symlinks, installs, port allocation).",
       "source": "./plugins/worktrunk-hook",
       "category": "tooling",
-      "keywords": ["worktrunk", "worktree", "hook", "background-agent", "bg", "isolation", "wt"],
+      "keywords": [
+        "worktrunk",
+        "worktree",
+        "hook",
+        "background-agent",
+        "bg",
+        "isolation",
+        "wt"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -202,7 +331,14 @@
       "description": "Drive a browser with Playwright as a dual-mode superset. Resilient locators for debugging your own web app and a vision/coordinate loop for opaque real sites, on a fresh browser or the user's real logged-in session.",
       "source": "./plugins/drive-browser",
       "category": "tooling",
-      "keywords": ["browser", "playwright", "automation", "cdp", "vision", "scraping"],
+      "keywords": [
+        "browser",
+        "playwright",
+        "automation",
+        "cdp",
+        "vision",
+        "scraping"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -212,7 +348,13 @@
       "description": "Draw diagrams and sketches with Excalidraw in an Obsidian vault, and check each one with a screenshot.",
       "source": "./plugins/excalidraw",
       "category": "tooling",
-      "keywords": ["excalidraw", "obsidian", "diagram", "drawing", "sketch"],
+      "keywords": [
+        "excalidraw",
+        "obsidian",
+        "diagram",
+        "drawing",
+        "sketch"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -222,7 +364,14 @@
       "description": "Multi-lens quality audit for docs, code, and other artifacts. 13 quality adjectives as audit lenses with per-domain translation sheets, a workflow-backed finder/verifier pipeline, and lens-yield reporting.",
       "source": "./plugins/quality-review",
       "category": "workflow",
-      "keywords": ["quality", "review", "audit", "rubric", "docs", "lenses"],
+      "keywords": [
+        "quality",
+        "review",
+        "audit",
+        "rubric",
+        "docs",
+        "lenses"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -232,7 +381,14 @@
       "description": "Author JavaScript workflows with native Flue workers, structured results, composition, retained edits, and saved-result reentry. Development draft.",
       "source": "./plugins/flue-workflows",
       "category": "workflow",
-      "keywords": ["flue", "workflow", "javascript", "agents", "structured-results", "recovery"],
+      "keywords": [
+        "flue",
+        "workflow",
+        "javascript",
+        "agents",
+        "structured-results",
+        "recovery"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -242,7 +398,14 @@
       "description": "Deep, multi-source research on Flue workers: parallel web and optional X search, skeptical per-candidate verification and a ranked, cited report with a coverage record.",
       "source": "./plugins/deep-research",
       "category": "workflow",
-      "keywords": ["research", "deep-research", "flue", "web-search", "verification", "citations"],
+      "keywords": [
+        "research",
+        "deep-research",
+        "flue",
+        "web-search",
+        "verification",
+        "citations"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }
@@ -252,7 +415,30 @@
       "description": "Turn recordings into speaker-labelled markdown notes with AssemblyAI: language detected, EU processing, paid work never repeated, notes never overwritten.",
       "source": "./plugins/transcribe",
       "category": "tooling",
-      "keywords": ["transcription", "assemblyai", "speaker-labels", "audio", "meetings", "notes"],
+      "keywords": [
+        "transcription",
+        "assemblyai",
+        "speaker-labels",
+        "audio",
+        "meetings",
+        "notes"
+      ],
+      "author": {
+        "name": "Andreas Spannagel"
+      }
+    },
+    {
+      "name": "cc-minimal-tools",
+      "description": "Fold each turn's tool calls into one line that counts up live, showing only the call that is running; edits and writes as one line (fullscreen renderer).",
+      "source": "./plugins/cc-minimal-tools",
+      "category": "tooling",
+      "keywords": [
+        "tool-calls",
+        "transcript",
+        "fullscreen",
+        "mod",
+        "fold"
+      ],
       "author": {
         "name": "Andreas Spannagel"
       }

@@ -378,6 +378,21 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Developer Tools"
+    },
+    {
+      "name": "cc-minimal-tools",
+      "interface": {
+        "displayName": "Cc Minimal Tools"
+      },
+      "source": {
+        "source": "local",
+        "path": "./plugins/cc-minimal-tools"
+      },
+      "policy": {
+        "installation": "NOT_AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
     }
   ]
 }

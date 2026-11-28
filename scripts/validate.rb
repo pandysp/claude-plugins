@@ -116,7 +116,17 @@ plugin_dirs.each do |dir|
   if hooks_path.exist?
     begin
       hooks = JSON.parse(hooks_path.read)
-      failures << "plugins/#{name}: hooks.json must have a top-level \"hooks\" object" unless hooks["hooks"].is_a?(Hash)
+      modules = hooks["modules"]
+      if modules.nil?
+        failures << "plugins/#{name}: hooks.json must have a top-level \"hooks\" object" unless hooks["hooks"].is_a?(Hash)
+      elsif !(modules.is_a?(Array) && !modules.empty? && modules.all?(String))
+        # A mod: function hooks in a module file instead of shell commands.
+        failures << "plugins/#{name}: hooks.json \"modules\" must be a non-empty list of file paths"
+      else
+        modules.each do |path|
+          failures << "plugins/#{name}: hooks module #{path} does not exist" unless hooks_path.dirname.join(path).file?
+        end
+      end
     rescue JSON::ParserError => error
       failures << "plugins/#{name}: invalid hooks.json: #{error.message}"
     end
