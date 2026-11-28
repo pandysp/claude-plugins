@@ -13,7 +13,12 @@
 // - mid-run, as a step from the third on is about to go out. A fork then
 //   sees the request before it, the newest one with a full answer; the first
 //   step's is the one the last run-end check already saw.
-// - at run end (turn.complete), the final reply in the check's own tail.
+// - at run end (turn.complete). The fork then holds the final reply too.
+//
+// A fork during a turn reads the cache up to the step before the newest and
+// pays the newest step's input in full (measured: a 14.6k-token file read
+// cost the next check 14.6k fresh tokens; at run end the fork read it all).
+// So after a step that added more than BIG_STEP tokens, heads wait one step.
 // A one-off head checks at the very next step or run end, whichever is first.
 import type { Register } from 'claude-code'
 import {
@@ -28,8 +33,11 @@ const MAX_WAKES = 2
 const SESSIONS_KEPT = 100
 const CHECKS_KEPT = 200
 const TOOL = 'mcp__cc-hydra__hydra'
+const BIG_STEP = 4096
+// A head with tools whose report never comes back fails after this long.
+const REPORT_TIMEOUT_MS = 15 * 60 * 1000
 
-type Snapshot = { kind: 'mid' | 'end'; turnId: string; answer?: string }
+type Snapshot = { kind: 'mid' | 'end'; turnId: string }
 type Lane = { running: boolean; waiting: Snapshot | null }
 type Outcome = 'steer' | 'noop' | 'failed' | 'skipped' | 'aborted'
 type Result = { outcome: Outcome; detail?: string; usage?: Usage; steer?: string; done?: boolean }
@@ -45,6 +53,9 @@ let mainTurn: string | null = null
 let wakes = 0
 // The user cancelled the last turn: no head may start a new one until they prompt again.
 let cancelled = false
+// What the main thread's newest step added to the conversation, in tokens.
+let lastStepAdded = 0
+let bigStepSkips = 0
 const lastByHead = new Map<string, Delivered>()
 let pending: (Delivered & { via: 'append' | 'submit' })[] = []
 let checks: Check[] = []
@@ -79,6 +90,9 @@ async function discover($: any): Promise<void> {
   const merged = mergeHeads(user, project)
   heads = merged.heads
   for (const p of merged.problems) tell($, `skipped head file ${p}`)
+  const fromProject = [...heads.values()].filter(h => h.source === 'project')
+  if (fromProject.length) tell($, `project heads from ${projectDir}: ${fromProject.map(h => h.name + (h.tools === null ? ' (all tools)' : h.tools.length ? ` (tools: ${h.tools.join(', ')})` : '')).join(', ')}`)
+  for (const h of fromProject) if (user.some(u => 'head' in u && u.head.name === h.name)) tell($, `the project's ${h.name} head replaces yours`)
   for (const e of active.filter(e => e.inline && heads.has(e.name))) tell($, `a head file named ${e.name} appeared; the head without a file keeps the name until it ends`)
   const gone = active.filter(e => !headOf(e))
   if (gone.length) {
@@ -141,23 +155,20 @@ async function run($: any, name: string, first: Snapshot): Promise<void> {
       const entry = entryOf(name)
       const head = entry && headOf(entry)
       if (!entry || !head) return
-      // A run-end check that waited past the next turn's start: that turn's
-      // requests carry the final reply already, so it goes as a plain check.
-      const answer = snap.kind === 'end' && (mainTurn === null || mainTurn === snap.turnId) ? snap.answer : undefined
-      await check($, entry, head, snap.kind, answer)
+      await check($, entry, head, snap.kind)
     }
   } finally {
     lane.running = false
   }
 }
 
-async function check($: any, entry: Entry, head: Head, kind: Snapshot['kind'], answer: string | undefined): Promise<void> {
+async function check($: any, entry: Entry, head: Head, kind: Snapshot['kind']): Promise<void> {
   const context = { lastByThisHead: lastByHead.get(head.name) ?? null, pending: pending.map(p => ({ head: p.head, message: p.message })) }
   const t0 = Date.now()
   const acting = head.tools === null || head.tools.length > 0
   let r: Result
   try {
-    r = acting ? await act($, head, context, entry.endsWhen) : await judge($, head, context, answer, entry.endsWhen)
+    r = acting ? await act($, head, context, entry.endsWhen) : await judge($, head, context, entry.endsWhen)
   } catch (err) {
     r = { outcome: 'failed', detail: `the check was refused: ${String(err)}` }
   }
@@ -180,8 +191,8 @@ async function check($: any, entry: Entry, head: Head, kind: Snapshot['kind'], a
   await save($)
 }
 
-async function judge($: any, head: Head, context: Parameters<typeof judgePrompt>[1], answer: string | undefined, endsWhen: string | undefined): Promise<Result> {
-  const r = await $.model.fork({ prompt: judgePrompt(head, context, answer, endsWhen) })
+async function judge($: any, head: Head, context: Parameters<typeof judgePrompt>[1], endsWhen: string | undefined): Promise<Result> {
+  const r = await $.model.fork({ prompt: judgePrompt(head, context, endsWhen) })
   if (!r.isAnswered) {
     if (r.reason === 'nothing-to-fork') return { outcome: 'skipped', detail: 'nothing to fork yet' }
     if (r.reason === 'aborted') return { outcome: 'aborted', detail: 'the turn was interrupted', usage: r.usage }
@@ -218,8 +229,10 @@ async function act($: any, head: Head, context: Parameters<typeof actPrompt>[1],
     return { outcome: 'failed', detail: `the head's subagent did not start: ${why}` }
   }
   agents.set(spawned.agentId, { head, usage, done })
-  const r = await report
+  const timeout = $.clock.sleep(REPORT_TIMEOUT_MS).then(() => ({ status: 'timeout', text: '' }))
+  const r = await Promise.race([report, timeout])
   agents.delete(spawned.agentId)
+  if (r.status === 'timeout') return { outcome: 'failed', detail: `no report from the head's subagent after ${REPORT_TIMEOUT_MS / 60000} minutes`, usage: sumUsage(usage) }
   const used = sumUsage(usage)
   if (r.status === 'stopped') return { outcome: 'aborted', detail: 'the head was stopped', usage: used }
   if (r.status !== 'completed') return { outcome: 'failed', detail: `the head's run ${r.status}: ${r.text.slice(0, 160)}`, usage: used }
@@ -288,6 +301,7 @@ function statsText(): string {
     `Active heads: ${active.map(label).join(', ') || 'none'}`,
     `Checks: ${checks.length} (${checks.filter(c => c.kind === 'mid').length} mid-run, ${checks.filter(c => c.kind === 'end').length} at run end) · ${count('steer')} steered · ${count('noop')} found nothing · ${count('failed')} failed · ${count('aborted')} interrupted · ${count('skipped')} skipped`,
     `Cache: ${pct(u)} of check input read from cache (${fmt(u.cache_read_input_tokens)} read · ${fmt(u.input_tokens)} fresh · ${fmt(u.cache_creation_input_tokens)} written) · ${fmt(u.output_tokens)} output tokens`,
+    ...(bigStepSkips ? [`Mid-run checks put off one step because the step before added over ${fmt(BIG_STEP)} tokens: ${bigStepSkips}`] : []),
     '',
   ]
   const names = [...new Set(checks.map(c => c.head))].sort()
@@ -373,12 +387,18 @@ export const register: Register = (on) => {
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined) {
       delivered('append')
-      const names = due(e.index < 2)
+      const big = e.index >= 2 && lastStepAdded > BIG_STEP
+      if (big && active.some(x => x.lifetime === 'ongoing')) bigStepSkips++
+      const names = due(e.index < 2 || big)
       if (names.length) schedule($, { kind: 'mid', turnId: e.turnId }, names)
-      return yield* next(e)
+      const out = yield* next(e)
+      lastStepAdded = out.usage ? out.usage.input_tokens + out.usage.cache_creation_input_tokens : 0
+      return out
     }
-    const agent = agents.get(e.agentId)
     const out = yield* next(e)
+    // Looked up after the step: a subagent's first step can start before
+    // its spawn has answered with the agent id.
+    const agent = agents.get(e.agentId)
     if (agent && out.usage) agent.usage.push(out.usage)
     return out
   })
@@ -391,7 +411,7 @@ export const register: Register = (on) => {
       if (cancelled) for (const lane of lanes.values()) lane.waiting = null
       else if (e.reason === 'answer') {
         const names = due(false)
-        if (names.length) schedule($, { kind: 'end', turnId: e.turnId, answer: e.answer }, names)
+        if (names.length) schedule($, { kind: 'end', turnId: e.turnId }, names)
       }
     }
     return out

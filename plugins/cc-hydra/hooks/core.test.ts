@@ -39,14 +39,13 @@ test('answers: findings join into one steer, noop is none, a bad finding rejects
   expect('error' in parseDecision('Sure! {"findings":[]}')).toBe(true)
 })
 
-test('the judging prompt carries the instructions, earlier feedback and the final reply', async () => {
+test('the judging prompt carries the instructions, earlier feedback and the end condition', async () => {
   const head: Head = { name: 'q', description: 'd', autostart: false, instructions: 'LOOK FOR BUGS', tools: [], source: 'user' }
-  const p = judgePrompt(head, { lastByThisHead: { head: 'q', message: 'old' }, pending: [] }, 'the final words', 'the PR is merged')
+  const p = judgePrompt(head, { lastByThisHead: { head: 'q', message: 'old' }, pending: [] }, 'the PR is merged')
   expect(p).toContain('HEAD INSTRUCTIONS: LOOK FOR BUGS')
-  expect(p).toContain('<final_reply>\nthe final words\n</final_reply>')
   expect(p).toContain('"message":"old"')
   expect(p).toContain('This head ends when: the PR is merged.')
-  expect(judgePrompt(head, { lastByThisHead: null, pending: [] })).not.toContain('final_reply')
+  expect(judgePrompt(head, { lastByThisHead: null, pending: [] })).not.toContain('ends when')
 })
 
 test('the hydra tool: a head without a file needs an end; file heads keep their tools', async () => {

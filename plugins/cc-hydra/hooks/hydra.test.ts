@@ -47,7 +47,7 @@ test('a run-end finding on an idle main assistant starts a turn of its own', asy
   await $.turn.complete(end('t1', 'all green'))
   await clock.settle()
   expect(sent.forks.length).toBe(1)
-  expect(sent.forks[0]).toContain('<final_reply>\nall green\n</final_reply>')
+  expect(sent.forks[0]).toContain('HEAD INSTRUCTIONS: Look for bugs.')
   expect(sent.submitted).toEqual(['[cc-hydra quality] fix the test'])
 })
 

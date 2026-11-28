@@ -125,22 +125,9 @@ function earlierFeedback(context: DeliveryContext): string {
   return `Earlier feedback: ${JSON.stringify(visible)}. lastByThisHead is this head's last delivered message; recipient says who received it. Messages in pending have not reached the main assistant yet. ${FOLLOW_UP_GUIDANCE}`
 }
 
-// A judging check's final reply is in no request the main thread sent, so it
-// rides in the check's own tail; the cached prefix stays the main thread's.
-function finalReply(answer: string | undefined): string {
-  if (answer === undefined) return ''
-  const cut = answer.length > 20000 ? answer.slice(0, 20000) + '\n[… cut at 20000 characters]' : answer
-  return `The main assistant has just ended its turn. Its final reply, which the conversation above does not show yet:
-<final_reply>
-${cut}
-</final_reply>
-
-`
-}
-
 // A head without tools: one tool-less fork of the main thread's last request.
-export function judgePrompt(head: Head, context: DeliveryContext, answer?: string, endsWhen?: string): string {
-  return `<system-reminder>${finalReply(answer)}${OBSERVER_GUIDANCE}
+export function judgePrompt(head: Head, context: DeliveryContext, endsWhen?: string): string {
+  return `<system-reminder>${OBSERVER_GUIDANCE}
 
 HEAD INSTRUCTIONS: ${head.instructions}
 
