@@ -1,5 +1,5 @@
 {
   "name": "cc-minimal-tools",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "Fold each turn's tool calls into one line that counts up live, showing only the call that is running; edits and writes as one line (fullscreen renderer)."
 }
