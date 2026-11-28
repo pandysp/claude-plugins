@@ -27,6 +27,10 @@ module HostPackages
   HOST_SUPPORT = {
     "agent-board" => { codex: true, pi: true },
     "align" => { codex: true, pi: true },
+    "cc-hydra" => {
+      codex: "the plugin is a Claude Code mod: its hooks module forks Claude Code's own conversation through $.model.fork",
+      pi: "the plugin is a Claude Code mod; on Pi the same thing is the pi-hydra extension"
+    },
     "cc-minimal-tools" => {
       codex: "the plugin is a Claude Code mod: its hooks module redraws Claude Code's own tool rows",
       pi: "the plugin is a Claude Code mod: its hooks module redraws Claude Code's own tool rows"
