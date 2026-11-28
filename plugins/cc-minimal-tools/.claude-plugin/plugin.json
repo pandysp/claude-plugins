@@ -1,0 +1,11 @@
+{
+  "name": "cc-minimal-tools",
+  "description": "Fold each turn's tool calls into one line that counts up live, showing only the call that is running; edits and writes as one line (fullscreen renderer).",
+  "version": "0.4.3",
+  "author": {
+    "name": "Andreas Spannagel"
+  },
+  "homepage": "https://github.com/pandysp/claude-plugins",
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

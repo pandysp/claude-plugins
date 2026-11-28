@@ -27,6 +27,10 @@ module HostPackages
   HOST_SUPPORT = {
     "agent-board" => { codex: true, pi: true },
     "align" => { codex: true, pi: true },
+    "cc-minimal-tools" => {
+      codex: "the plugin is a Claude Code mod: its hooks module redraws Claude Code's own tool rows",
+      pi: "the plugin is a Claude Code mod: its hooks module redraws Claude Code's own tool rows"
+    },
     "clarify" => { codex: true, pi: true },
     "classify-with-jev" => {
       claude: "classifiers run through Pi's codemode tool, which Claude Code does not have",
