@@ -80,7 +80,7 @@ Each head runs on its own, one check at a time. When a head is still busy, a new
 
 A head without tools makes one tool-less model call through `$.model.fork`. A head with tools runs as a forked subagent, which starts from the same conversation. Its tool calls are checked against its `tools` list, and its report goes to cc-hydra, not to the main assistant.
 
-A message from a head starts with `[cc-hydra <head>]`. While a turn runs, it rides along with the next request. When the main assistant is idle, it starts a new turn as a prompt from the cc-hydra plugin. After two such turns in a row the mod stops waking the session, and messages wait for your next prompt. Each message is also shown to you as a dim line (`⟡ quality → …`).
+A message from a head starts with `[cc-hydra <head>]`. While a turn runs, it rides along with the next request. When the main assistant is idle, it starts a new turn as a prompt from the cc-hydra plugin. After two such turns in a row, or after you cancel a turn, the mod stops waking the session, and messages wait for your next prompt. Each message is also shown to you as a dim line (`⟡ quality → …`).
 
 ## Cost and cache
 
@@ -110,7 +110,7 @@ Several heads that are always on add up: each one checks after almost every step
 
 ```bash
 claude --plugin-dir plugins/cc-hydra      # saving a file reloads the mod
-claude plugin test plugins/cc-hydra       # 11 tests against a mocked engine
+claude plugin test plugins/cc-hydra       # 12 tests against a mocked engine
 claude plugin validate plugins/cc-hydra
 ```
 

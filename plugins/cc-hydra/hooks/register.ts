@@ -43,6 +43,8 @@ const armed = new Set<string>()
 const lanes = new Map<string, Lane>()
 let mainTurn: string | null = null
 let wakes = 0
+// The user cancelled the last turn: no head may start a new one until they prompt again.
+let cancelled = false
 const lastByHead = new Map<string, Delivered>()
 let pending: (Delivered & { via: 'append' | 'submit' })[] = []
 let checks: Check[] = []
@@ -240,13 +242,13 @@ async function notice($: any, head: string, what: string): Promise<void> {
 async function deliver($: any, head: string, message: string): Promise<void> {
   const text = `${MESSAGE_PREFIX(head)} ${message}`
   $.ui.log(`⟡ ${head} → ${message}`)
-  if (mainTurn === null && wakes < MAX_WAKES) {
+  if (mainTurn === null && wakes < MAX_WAKES && !cancelled) {
     wakes++
     pending.push({ head, message, via: 'submit' })
     await $.prompt.submit({ text })
     return
   }
-  if (mainTurn === null) $.ui.log(`heads started ${MAX_WAKES} turns in a row; this message waits for your next prompt`)
+  if (mainTurn === null) $.ui.log(cancelled ? 'you cancelled the last turn; this message waits for your next prompt' : `heads started ${MAX_WAKES} turns in a row; this message waits for your next prompt`)
   const r = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
   if (r && typeof r === 'object' && 'deny' in r) {
     $.ui.log(`${head}: message refused: ${String((r as { deny: unknown }).deny)}`)
@@ -355,7 +357,7 @@ export const register: Register = (on) => {
 
   on('prompt.submit', async ($, e, next) => {
     const o = e.origin as { kind: string; name?: string }
-    if (!(o.kind === 'plugin' && o.name === 'cc-hydra')) wakes = 0
+    if (!(o.kind === 'plugin' && o.name === 'cc-hydra')) { wakes = 0; cancelled = false }
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -385,7 +387,8 @@ export const register: Register = (on) => {
     const out = await next(e)
     if (e.agentId === undefined) {
       mainTurn = null
-      if (e.reason === 'aborted') for (const lane of lanes.values()) lane.waiting = null
+      cancelled = e.reason === 'aborted'
+      if (cancelled) for (const lane of lanes.values()) lane.waiting = null
       else if (e.reason === 'answer') {
         const names = due(false)
         if (names.length) schedule($, { kind: 'end', turnId: e.turnId, answer: e.answer }, names)

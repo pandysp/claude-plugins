@@ -64,6 +64,19 @@ test('a finding that lands while a turn runs is a row for its next request', asy
   expect(rows.some(r => r.includes('[cc-hydra quality] fix the test'))).toBe(true)
 })
 
+test('after you cancel a turn, a check still running does not start a new one', async ($, on) => {
+  const clock = mock.clock(on)
+  const { sent, session } = world(on, { 'quality.md': judge }, { forkWait: ms => clock.sleep(ms) })
+  await $.session.start({ cwd: '/h/proj', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(end('t1'))
+  await $.turn.start({ text: '', turnId: 't2' })
+  await $.turn.complete({ ...end('t2'), reason: 'aborted', isAborted: true })
+  await clock.advance(20)
+  expect(sent.submitted).toEqual([])
+  expect(session.appended().length).toBe(1)
+})
+
 test('heads stop waking the session after two turns in a row', async ($, on) => {
   const clock = mock.clock(on)
   const { sent, session } = world(on, { 'quality.md': judge })
