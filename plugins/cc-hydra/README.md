@@ -76,7 +76,7 @@ The main assistant has a `hydra` tool too. It can list heads, add or remove one,
 Each head runs on its own, one check at a time. When a head is still busy, a newer check replaces the one waiting, so a slow head catches up with the work instead of reviewing old states.
 
 - During a turn, before each model request from the third on. The check sees the conversation up to the last request that got a full answer.
-- At the end of a turn. The main assistant's final reply is in no request yet, so the check carries it at the end of its own message.
+- At the end of a turn, including the final reply.
 
 A head without tools makes one tool-less model call through `$.model.fork`. A head with tools runs as a forked subagent, which starts from the same conversation. Its tool calls are checked against its `tools` list, and its report goes to cc-hydra, not to the main assistant.
 
@@ -89,12 +89,12 @@ Each check costs its instructions, the answer and anything the cache did not ser
 | what | cache share of the check's input |
 |---|---|
 | 9 checks by two heads without tools | 97.6% (361,101 tokens read, 8,260 new, 782 written) |
-| 2 checks by a head with tools (one Read) | 95.4% |
-| a one-off check right after a ToolSearch call had loaded 4,200 tokens | 89.1% |
+| 16 checks by three heads, one of them with tools, Code Mode off, a 14,600-token file read in the turn | 97.9% (1,019,573 read, 8,587 new, 13,793 written) |
+| the same session, the head with tools alone (5 checks) | 96.9% |
 
 The main assistant's own requests kept reading their cache after every check and every message.
 
-The cache sometimes does not hold the newest step of the conversation yet when a check goes out. That step's tokens are then paid in full. Two checks sent at the same moment got different results, so the timing in the mod cannot fix it.
+A check during a turn reads the cache up to the step before the newest one and pays the newest step's tokens in full. After a 14,600-token file read the next check paid 14,617 new tokens. So when a step added more than 4,096 tokens, heads skip the check before the next request and check one step later, when those tokens come from the cache. `/hydra-stats` counts these skips. A check at the end of a turn reads everything from the cache.
 
 Several heads that are always on add up: each one checks after almost every step.
 
@@ -102,6 +102,7 @@ Several heads that are always on add up: each one checks after almost every step
 
 - A head inherits the main assistant's view of the work, its model and its effort level. It is a second look during the work, not an independent review.
 - A check during a turn does not see the newest tool result yet. The check at the end of the turn does.
+- Heads from a project's `.claude/hydra` run with the tools their file names, all of yours when it names none. The mod lists them in a dim line when it loads them.
 - A head with tools runs as a fork subagent, which needs `CLAUDE_CODE_FORK_SUBAGENT=1` in the environment or in the `env` block of your settings. Without it the mod turns such a head off at its first check and says so.
 - If the mod reloads while a head with tools is checking, that head's report reaches the main assistant as an ordinary subagent report.
 - There is no picker yet: `/hydra-heads` takes names.
