@@ -71,6 +71,10 @@ let pending: (Delivered & { via: 'append' | 'submit' })[] = []
 let checks: Check[] = []
 let sessionId = ''
 const told = new Set<string>()
+// The nearest project .claude/hydra folder, and the project heads you
+// approved, per folder and name, with the tools they had when you did.
+let projectDir: string | null = null
+let approvals: Record<string, string> = {}
 const agents = new Map<string, { head: Head; usage: Usage[]; done: (r: Report) => void }>()
 // Head spawns that have not answered with their agent id yet: a subagent's
 // first tool call or report can come before, and must wait to be recognised.
@@ -100,13 +104,14 @@ async function readDir($: any, dir: string, source: 'user' | 'project'): Promise
 // every /hydra-heads and hydra tool call.
 async function discover($: any): Promise<void> {
   const home = ((await $.env.get('HOME')) ?? '').replace(/\/$/, '')
-  let projectDir: string | null = null
+  projectDir = null
   for (let dir = String(await $.session.cwd()).replace(/\/$/, ''); dir && dir !== home; dir = dir.slice(0, dir.lastIndexOf('/'))) {
     if (await $.fs.exists(`${dir}/.claude/hydra`)) { projectDir = `${dir}/.claude/hydra`; break }
   }
   const [user, project] = await Promise.all([readDir($, `${home}/.claude/hydra`, 'user'), projectDir ? readDir($, projectDir, 'project') : []])
   const merged = mergeHeads(user, project)
   heads = merged.heads
+  approvals = ((await $.store.get('approvals')) ?? {}) as Record<string, string>
   for (const p of merged.problems) tell($, `skipped head file ${p}`)
   const fromProject = [...heads.values()].filter(h => h.source === 'project')
   if (fromProject.length) tell($, `project heads from ${projectDir}: ${fromProject.map(h => h.name + (h.tools === null ? ' (all tools)' : h.tools.length ? ` (tools: ${h.tools.join(', ')})` : '')).join(', ')}`)
@@ -120,6 +125,30 @@ async function discover($: any): Promise<void> {
     for (const e of gone) await notice($, e.name, 'turned off: its head file is gone or invalid.')
     await save($)
   }
+  // A project head whose tools line changed since you approved it.
+  const unapproved = active.filter(e => !e.inline && !approved(heads.get(e.name)!))
+  if (unapproved.length) {
+    active = active.filter(e => !unapproved.includes(e))
+    for (const e of unapproved) $.ui.log(`turned off ${waitingText(heads.get(e.name)!)}`)
+    await save($)
+  }
+}
+
+// A repo's head runs only once you have turned it on yourself, and again
+// after its tools line changes: autostart, a saved set, CC_HYDRA_HEADS (a
+// project's settings can set it) and the hydra tool can't approve it.
+const toolsKey = (h: Head) => h.tools === null ? '*' : JSON.stringify([...h.tools].sort())
+const approvalKey = (h: Head) => `${projectDir}\u0000${h.name}`
+const approved = (h: Head) => h.source !== 'project' || approvals[approvalKey(h)] === toolsKey(h)
+const toolsLabel = (h: Head) => h.tools === null ? 'all of yours' : h.tools.length ? h.tools.join(', ') : 'none'
+const waitingText = (h: Head) => `project head ${h.name} (tools: ${toolsLabel(h)}): it waits for your approval. Turn it on with /hydra-heads ${h.name} or in the picker`
+
+async function approve($: any, names: string[]): Promise<void> {
+  const fresh = names.map(n => heads.get(n)).filter((h): h is Head => !!h && h.source === 'project' && !approved(h))
+  if (!fresh.length) return
+  approvals = ((await $.store.get('approvals')) ?? {}) as Record<string, string>
+  for (const h of fresh) approvals[approvalKey(h)] = toolsKey(h)
+  await $.store.set('approvals', approvals)
 }
 
 // A problem is told once per session, not at every turn.
@@ -320,7 +349,7 @@ function headRows(): HeadRow[] {
     return {
       name: n,
       description: h.description,
-      where: h.source === 'project' ? 'project' : h.source === 'inline' ? 'no file' : '',
+      where: h.source === 'project' ? (approved(h) ? 'project' : 'project · needs your approval') : h.source === 'inline' ? 'no file' : '',
       tools: h.tools === null ? "the main assistant's tools" : h.tools.length ? h.tools.join(', ') : '',
       life: e?.lifetime === 'once' ? 'once' : '',
       isOn: !!e,
@@ -332,7 +361,7 @@ function headRows(): HeadRow[] {
 // file only goes off (it has no file to come back from).
 async function toggle($: any, name: string): Promise<void> {
   if (entryOf(name)) { active = active.filter(e => e.name !== name); armed.delete(name) }
-  else if (heads.has(name)) active = [...active, { name, lifetime: 'ongoing' }]
+  else if (heads.has(name)) { await approve($, [name]); active = [...active, { name, lifetime: 'ongoing' }] }
   await save($)
 }
 
@@ -345,7 +374,7 @@ function headsText(): string {
     const h = (e && headOf(e)) ?? heads.get(n)!
     const tools = h.tools === null ? ' · tools: the main assistant\'s' : h.tools.length ? ` · tools: ${h.tools.join(', ')}` : ''
     const life = e?.lifetime === 'once' ? ' · once' : ''
-    const where = h.source === 'project' ? ' (project)' : h.source === 'inline' ? ' (no file)' : ''
+    const where = h.source === 'project' ? (approved(h) ? ' (project)' : ' (project, needs your approval)') : h.source === 'inline' ? ' (no file)' : ''
     return `${e ? '●' : '○'} ${n.padEnd(width)}  ${h.description}${where}${tools}${life}`
   })
   return rows.join('\n')
@@ -394,6 +423,8 @@ async function toolRun($: any, input: Record<string, unknown>, by: string): Prom
     $.ui.log(`${by} turned off ${op.name}`)
     return { result: `${op.name} is off.\n\n${headsText()}` }
   }
+  const file = op.entry.inline ? undefined : heads.get(op.entry.name)
+  if (file && !approved(file)) return { deny: `cc-hydra: ${waitingText(file)}. Only the user can approve it. Nothing changed.` }
   const lane = lanes.get(op.entry.name)
   const current = entryOf(op.entry.name)
   if (op.entry.lifetime === 'once' && current && current.lifetime === 'ongoing') return { deny: `cc-hydra: ${op.entry.name} is already on and checks after your steps; a one-off check would turn it off. Remove it first, or pick another name. Nothing changed.` }
@@ -426,7 +457,9 @@ export const register: Register = (on) => {
     else wanted = [...heads.values()].filter(h => h.autostart).map(h => ({ name: h.name, lifetime: 'ongoing' as const }))
     const missing = wanted.filter(e => !headOf(e))
     if (missing.length) $.ui.log(`no head named ${missing.map(e => e.name).join(', ')}; left out`)
-    active = wanted.filter(e => headOf(e))
+    const waiting = wanted.filter(e => headOf(e) && !approved(headOf(e)!))
+    for (const e of waiting) $.ui.log(waitingText(headOf(e)!))
+    active = wanted.filter(e => headOf(e) && !waiting.includes(e))
     checks = saved?.checks ?? []
     await save($)
     return out
@@ -544,6 +577,7 @@ export const register: Register = (on) => {
     }
     const set = parseHeadSet(args, new Set(heads.keys()))
     if ('error' in set) return { text: `cc-hydra: ${set.error}\n\n${headsText()}` }
+    await approve($, set.names)
     active = set.names.map(name => ({ name, lifetime: 'ongoing' as const }))
     armed.clear()
     await save($)
