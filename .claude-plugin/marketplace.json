@@ -208,6 +208,24 @@
       }
     },
     {
+      "name": "contract-review",
+      "description": "Review a contract against the ones you already signed, decide one point at a time, get a blind second opinion, and send back the other side's own Word file with tracked changes.",
+      "source": "./plugins/contract-review",
+      "category": "workflow",
+      "keywords": [
+        "contracts",
+        "negotiation",
+        "redline",
+        "tracked-changes",
+        "docx",
+        "freelance",
+        "legal"
+      ],
+      "author": {
+        "name": "Andreas Spannagel"
+      }
+    },
+    {
       "name": "reflect",
       "description": "Surfaces a session's durable lessons before they fade, each with the instructions, memory, project note, or ticket it would be saved to, and writes only what the user approves.",
       "source": "./plugins/reflect",

@@ -18,6 +18,7 @@
       "plugins/align/skills/align",
       "plugins/clarify/skills/clarify",
       "plugins/classify-with-jev/skills/classify-with-jev",
+      "plugins/contract-review/skills/contract-review",
       "plugins/deep-research/skills/deep-research",
       "plugins/design-options/skills/design-options",
       "plugins/drive-browser/skills/drive-browser",

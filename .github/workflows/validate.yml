@@ -30,6 +30,11 @@ jobs:
       - name: Test the transcribe script offline
         run: python3 -m unittest discover -s plugins/transcribe/test -v
 
+      - name: Test the contract-review redline script offline
+        run: |
+          python3 -m pip install --quiet "lxml>=4.9"
+          python3 -m unittest discover -s plugins/contract-review/test -v
+
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
