@@ -1,0 +1,6 @@
+{
+  "name": "contract-review",
+  "version": "0.1.0",
+  "description": "Review a contract against the ones you already signed, decide one point at a time, get a blind second opinion, and send back the other side's own Word file with tracked changes.",
+  "skills": "./skills/"
+}

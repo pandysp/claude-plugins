@@ -65,6 +65,7 @@ the update command above, then restart Pi to load changed skills.
 | [align](./plugins/align) | Workflow | yes | yes | Surface what the agent thinks the task is before producing any artifact |
 | [explore](./plugins/explore) | Workflow | yes | yes | Map the terrain before designing — locate, trace, pattern, constrain |
 | [clarify](./plugins/clarify) | Workflow | yes | yes | Resolve underspecified decisions with targeted questions before designing |
+| [contract-review](./plugins/contract-review) | Workflow | yes | yes | Review a contract against the ones you already signed, decide one point at a time, get a blind second opinion, and send back tracked changes in the other side's Word file |
 | [design-options](./plugins/design-options) | Workflow | yes | yes | Generate multiple strong design options with tradeoff profiles, anchored against at least two ideal targets |
 | [pre-mortem](./plugins/pre-mortem) | Workflow | yes | yes | Identify how a plan or design could fail before committing |
 | [second-opinion](./plugins/second-opinion) | Workflow | yes | yes | Get an independent review through the strongest channel the host provides |

@@ -185,6 +185,21 @@
       "category": "Productivity"
     },
     {
+      "name": "contract-review",
+      "interface": {
+        "displayName": "Contract Review"
+      },
+      "source": {
+        "source": "local",
+        "path": "./plugins/contract-review"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
       "name": "reflect",
       "interface": {
         "displayName": "Reflect"

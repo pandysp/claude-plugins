@@ -36,6 +36,7 @@ module HostPackages
       pi: "the plugin is a Claude Code mod: its hooks module redraws Claude Code's own tool rows"
     },
     "clarify" => { codex: true, pi: true },
+    "contract-review" => { codex: true, pi: true },
     "classify-with-jev" => {
       claude: "classifiers run through Pi's codemode tool, which Claude Code does not have",
       codex: "classifiers run through Pi's codemode tool, which Codex does not have",
