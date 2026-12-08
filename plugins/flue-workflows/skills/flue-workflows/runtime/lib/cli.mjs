@@ -167,7 +167,7 @@ export async function main(workspace, argv = process.argv.slice(2)) {
     const { credentials } = await import('./provider.mjs');
     const { workers } = await import('./workers.mjs');
     const { provider, source } = await credentials(config);
-    workers({ config, provider, emit() {} }).normalize('configuration check', {});
+    workers({ config, provider }).normalize('configuration check', {});
     if (!(await stat(config.cwd)).isDirectory()) throw new RunError(`Invalid working directory: ${config.cwd}`);
     if (command === 'doctor') { console.log(json({ ready: true, node: process.version, model: config.model, auth: source, runtime: runtimeRoot, modelRequestMade: false })); return; }
     if (!subject || !values.id || !values.cwd) throw new RunError('run needs an entry module, --id NAME and an explicit --cwd directory.');
