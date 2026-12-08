@@ -347,7 +347,7 @@ node /absolute/workflow-space/flue.mjs resume audit-1
   an earlier draft created.
 - Keep the whole run directory intact; a deleted `flue/` directory makes
   pending work run again. What survives inside a worker is Flue's contract, see its
-  [durability guide](https://flueframework.com/docs/guide/durability/).
+  [durability guide](https://beta.flueframework.com/docs/guide/durability/).
 
 ## CLI and authentication
 

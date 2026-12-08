@@ -261,6 +261,17 @@ test('text results are plain strings', async t => {
   assert.equal(await load(join(f.dir, 'result.json')), 'checked text');
 });
 
+// verify-review head of pi session da09a258, 2026-12-08: an empty answer must not pass as a completed text result.
+test('a text worker whose final answer is empty is a failed worker, not an empty success', async t => {
+  const f = await fixture(t, { env: { FLUE_FIXTURE_RESPONSE: 'empty' }, body: "return run.agent('Return checked text.', { key: 'text', sandbox: false });" });
+  const result = await f.invoke('run');
+  assert.equal(result.code, 2, result.stderr);
+  assert.equal(await load(join(f.dir, 'result.json')), null);
+  const failed = Object.values(result.state.jobs).find(job => job.key === 'text');
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /without a text answer/);
+});
+
 test('resume reuses a completed worker without a model call', async t => {
   const f = await fixture(t);
   const first = await f.invoke('run');

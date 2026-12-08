@@ -71,3 +71,12 @@ test('per-call schemas and native-hook data are ordinary JSON, not predefined ro
   assert.throws(() => json({ unsupported: undefined }), /JSON/);
   assert.throws(() => json({ unsupported: NaN }), /JSON/);
 });
+
+// verify-review head of pi session da09a258, 2026-12-08: Node fires a setTimeout over 2^31-1 ms at once,
+// which would abort every worker as timed out; such a --timeout is refused instead.
+test('a --timeout beyond what a Node timer can hold is refused, the largest one is accepted', async () => {
+  const { main } = await import('../lib/cli.mjs');
+  const args = timeout => ['doctor', '--model', 'openai-codex/gpt-6.2-sol', '--auth', 'env:FLUE_TIMEOUT_TEST_KEY_UNSET', '--timeout', String(timeout)];
+  await assert.rejects(main('/tmp', args(2_147_484)), /timeout must be at most 2147483 seconds/);
+  await assert.rejects(main('/tmp', args(2_147_483)), error => !/timeout must be at most/.test(error.message));
+});

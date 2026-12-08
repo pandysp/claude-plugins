@@ -8,7 +8,8 @@
 //                         call to the program's `broken` tool, then a valid result) |
 //                         tool-twice (two `broken` calls, then a valid result)
 //                         submit-beside-tool (submit_result and `broken` in one step) |
-//                         effect (`broken` until a tool result is in the context, then a valid result)
+//                         effect (`broken` until a tool result is in the context, then a valid result) |
+//                         empty (a final answer with no text, as a `length` stop can leave)
 // FLUE_FIXTURE_TIMEOUT    --timeout in seconds
 // FLUE_FIXTURE_MAX_JOBS   --max-jobs (default 5)
 // FLUE_FIXTURE_BLOCK      hold the first model call open until the process is
@@ -36,6 +37,7 @@ const reply = context => {
   const mode = process.env.FLUE_FIXTURE_RESPONSE ?? 'structured';
   const first = replies++ === 0;
   if (mode === 'text') return fauxAssistantMessage('checked text');
+  if (mode === 'empty') return fauxAssistantMessage('');
   if (mode === 'invalid-first' && first) return toolUse('submit_result', { answer: 'not a number' });
   if (mode === 'tool-error-first' && first) return toolUse('broken', {});
   if (mode === 'tool-twice' && replies <= 2) return toolUse('broken', {});

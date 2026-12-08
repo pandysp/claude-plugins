@@ -25,6 +25,14 @@ Run options: --effort low (default), --concurrency 6, --max-jobs 1000,
 --auth-file PATH (pi only), --args JSON.
 `;
 
+// Node fires a setTimeout longer than 2^31-1 ms at once, which would abort every worker as timed out.
+const MAX_TIMEOUT_S = Math.floor((2 ** 31 - 1) / 1000);
+function timeout(value) {
+  const seconds = positive(value, 'timeout');
+  if (seconds > MAX_TIMEOUT_S) throw new RunError(`timeout must be at most ${MAX_TIMEOUT_S} seconds (about 24 days).`);
+  return seconds * 1000;
+}
+
 function positive(value, label) {
   if (!/^\d+$/.test(String(value)) || !Number.isSafeInteger(Number(value)) || Number(value) < 1) throw new RunError(`${label} must be a positive integer.`);
   return Number(value);
@@ -161,7 +169,7 @@ export async function main(workspace, argv = process.argv.slice(2)) {
       model: values.model, auth: values.auth, authFile: values['auth-file'] ? resolve(values['auth-file']) : null,
       cwd: resolve(values.cwd ?? process.cwd()), access: values.access ?? null,
       effort: values.effort ?? 'low', concurrency: positive(values.concurrency ?? 6, 'concurrency'),
-      maxJobs: positive(values['max-jobs'] ?? 1000, 'max-jobs'), timeoutMs: positive(values.timeout ?? 600, 'timeout') * 1000,
+      maxJobs: positive(values['max-jobs'] ?? 1000, 'max-jobs'), timeoutMs: timeout(values.timeout ?? 600),
     };
     if (!config.model || !config.auth) throw new RunError('Both --model PROVIDER/MODEL and --auth pi|env:VARIABLE are required.');
     const { credentials } = await import('./provider.mjs');

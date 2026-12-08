@@ -96,8 +96,11 @@ export async function job(run, { namespace, descriptor, key }) {
     if (reply.status !== 'done') {
       if (run.signal.aborted) throw new WorkerFailure(`Worker ${reply.reason}`, 'aborted');
       if (expired) throw new WorkerFailure(`Worker exceeded its ${run.config.timeoutMs / 1000} s timeout.`);
-      throw new WorkerFailure(`Worker ${reply.reason}${reply.detail ? `: ${reply.detail}` : ''}`);
+      const detail = reply.detail === undefined ? '' : `: ${typeof reply.detail === 'string' ? reply.detail : JSON.stringify(reply.detail)}`;
+      throw new WorkerFailure(`Worker ${reply.reason}${detail}`);
     }
+    // A `length` stop can settle as done with no text (withastro/flue#963): that is no answer, not an empty one.
+    if (descriptor.schema === null && !reply.text?.trim()) throw new WorkerFailure('Worker finished without a text answer.');
     job.result = JSON.parse(json(descriptor.schema === null ? reply.text : submitted(await client.view())));
     if (job.workspace) job.artifact = await collect(job.workspace.cwd, job.workspace.commit, join(run.dir, `${id}.patch`));
     job.status = 'completed';
