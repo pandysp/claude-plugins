@@ -25,7 +25,7 @@ function forbidNetwork(t) {
 
 const oauth = (expires) => ({ type: 'oauth', access: token, refresh: 'test-refresh-token', expires });
 
-for (const [providerId, model] of [['anthropic', 'anthropic/claude-sonnet-5'], ['openai-codex', 'openai-codex/gpt-5.5']]) {
+for (const [providerId, model] of [['anthropic', 'anthropic/claude-sonnet-5'], ['openai-codex', 'openai-codex/gpt-6.2-sol']]) {
   test(`--auth pi reads an existing ${providerId} login read-only`, async t => {
     forbidNetwork(t);
     const path = await authFile(t, { [providerId]: oauth(Date.now() + 3_600_000) });
@@ -72,7 +72,7 @@ test('a malformed auth store is reported by path, never by its contents', async 
 });
 
 test('openai-codex models are refused with an API key, naming the working alternatives', async () => {
-  await assert.rejects(credentials({ model: 'openai-codex/gpt-5.5', auth: 'env:OPENAI_API_KEY' }), error =>
+  await assert.rejects(credentials({ model: 'openai-codex/gpt-6.2-sol', auth: 'env:OPENAI_API_KEY' }), error =>
     error instanceof RunError && /openai-codex\/… models need --auth pi; use openai\/… models with an API key/.test(error.message));
 });
 

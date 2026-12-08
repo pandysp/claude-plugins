@@ -21,9 +21,17 @@ node flue.mjs cancel NAME     (discards in-flight work; Ctrl-C/SIGTERM only stop
 node flue.mjs prune
 
 Run options: --effort low (default), --concurrency 6, --max-jobs 1000,
---timeout 600 (seconds per worker, one budget across Flue's up to 3 attempts),
+--timeout 600 (seconds per worker, one budget from its first start, across resumes),
 --auth-file PATH (pi only), --args JSON.
 `;
+
+// Node fires a setTimeout longer than 2^31-1 ms at once, which would abort every worker as timed out.
+const MAX_TIMEOUT_S = Math.floor((2 ** 31 - 1) / 1000);
+function timeout(value) {
+  const seconds = positive(value, 'timeout');
+  if (seconds > MAX_TIMEOUT_S) throw new RunError(`timeout must be at most ${MAX_TIMEOUT_S} seconds (about 24 days).`);
+  return seconds * 1000;
+}
 
 function positive(value, label) {
   if (!/^\d+$/.test(String(value)) || !Number.isSafeInteger(Number(value)) || Number(value) < 1) throw new RunError(`${label} must be a positive integer.`);
@@ -38,15 +46,10 @@ async function inspect(dir) {
   return {
     id: manifest.id, execution: state.status === 'running' && !ownerAlive ? 'interrupted' : state.status, ownerAlive,
     model: manifest.config.model, auth: manifest.config.auth,
-    calls: state.calls, reused: state.reused, workers, compositionErrors: state.compositionErrors, toolErrors: state.toolErrors,
+    calls: state.calls, reused: state.reused, workers, compositionErrors: state.compositionErrors,
     liveCommandGroups: await liveCommandGroups(dir),
     error: state.error, result: join(dir, 'result.json'), events: join(dir, 'events.jsonl'),
     jobs: Object.values(state.jobs).map(job => ({ id: job.id, key: job.key, label: job.descriptor.label, status: job.status, error: job.error, artifact: job.artifact })),
-    // Completed workers whose answer their heads did not check: what to check it against and the answer itself.
-    unchecked: Object.values(state.jobs).filter(job => job.status === 'completed' && job.unchecked).map(job => ({
-      id: job.id, key: job.key, label: job.descriptor.label, prompt: job.descriptor.prompt,
-      heads: job.descriptor.heads.map(path => resolve(manifest.program, path)), answer: job.result,
-    })),
   };
 }
 
@@ -101,7 +104,7 @@ async function createRun({ workspace, dir, id, sourceFile, config, args }) {
     try {
       const program = join(dir, 'program');
       const programHash = await copyProgram(dirname(sourceFile), program);
-      await save(join(dir, 'state.json'), { status: 'created', attempt: null, owner: null, jobs: {}, calls: 0, reused: 0, compositionErrors: 0, toolErrors: 0, error: null });
+      await save(join(dir, 'state.json'), { status: 'created', attempt: null, owner: null, jobs: {}, calls: 0, reused: 0, compositionErrors: 0, error: null });
       await save(join(dir, 'manifest.json'), { id, runtime: runtimeRoot, program, programHash, entry: basename(sourceFile), config, args });
     } catch (error) {
       await rm(dir, { recursive: true, force: true }); // a refused program leaves no half-created run behind
@@ -120,7 +123,7 @@ async function executeAndInspect(dir) {
   catch (error) { throw failure ? new AggregateError([failure, error], 'Execution and final inspection failed') : error; }
   console.log(json(summary));
   if (failure) throw failure;
-  if (summary.workers.failed || summary.workers.aborted || summary.compositionErrors || summary.unchecked.length) process.exitCode = 2;
+  if (summary.workers.failed || summary.workers.aborted || summary.compositionErrors) process.exitCode = 2;
 }
 
 // Discard the run's in-flight work. A bare signal would only stop the owner (resumable).
@@ -166,13 +169,13 @@ export async function main(workspace, argv = process.argv.slice(2)) {
       model: values.model, auth: values.auth, authFile: values['auth-file'] ? resolve(values['auth-file']) : null,
       cwd: resolve(values.cwd ?? process.cwd()), access: values.access ?? null,
       effort: values.effort ?? 'low', concurrency: positive(values.concurrency ?? 6, 'concurrency'),
-      maxJobs: positive(values['max-jobs'] ?? 1000, 'max-jobs'), timeoutMs: positive(values.timeout ?? 600, 'timeout') * 1000,
+      maxJobs: positive(values['max-jobs'] ?? 1000, 'max-jobs'), timeoutMs: timeout(values.timeout ?? 600),
     };
     if (!config.model || !config.auth) throw new RunError('Both --model PROVIDER/MODEL and --auth pi|env:VARIABLE are required.');
     const { credentials } = await import('./provider.mjs');
     const { workers } = await import('./workers.mjs');
     const { provider, source } = await credentials(config);
-    workers({ config, provider, emit() {} }).normalize('configuration check', {});
+    workers({ config, provider }).normalize('configuration check', {});
     if (!(await stat(config.cwd)).isDirectory()) throw new RunError(`Invalid working directory: ${config.cwd}`);
     if (command === 'doctor') { console.log(json({ ready: true, node: process.version, model: config.model, auth: source, runtime: runtimeRoot, modelRequestMade: false })); return; }
     if (!subject || !values.id || !values.cwd) throw new RunError('run needs an entry module, --id NAME and an explicit --cwd directory.');

@@ -6,12 +6,12 @@ runs the workers. No supervisor model, workflow catalog or prescribed phases.
 
 ## What it provides
 
-- Per-call prompts, JSON result schemas, model/effort, tools and working directory.
+- Per-call prompts, JSON result schemas, model/effort, file and shell tools on or
+  off, and working directory. Custom tools and Flue hooks in `worker.mjs`.
 - Parallel barriers, overlapping per-item pipelines and child programs.
 - Independent Git copies for parallel edits, retained as reviewable patches.
-- Optional review heads per worker: pi-hydra head files check a worker's answer
-  before it is returned, and the worker corrects itself
-  ([Review heads](skills/flue-workflows/references/api.md#review-heads)).
+- Review heads are not available on Flue 3 yet; they will come back through
+  pi-hydra's Flue entry ([Review heads](skills/flue-workflows/references/api.md#review-heads)).
 - Explicit authentication, a pinned program and runtime per run, a journal,
   `inspect`, `cancel` and `resume` with keyed reuse of finished workers.
 
@@ -25,7 +25,7 @@ prevents edit collisions; it is not a security sandbox.
 | [Patterns](skills/flue-workflows/references/patterns.md) | Choosing dependencies, checks and coverage rules |
 | [Claude comparison](skills/flue-workflows/references/claude-parity.md) | What differs from Claude Code's Workflow tool |
 | [Coding example](skills/flue-workflows/examples/coding/program.mjs) | Discovery, conditional repair, parallel pipelines and independent checks |
-| [Custom-tool example](skills/flue-workflows/examples/custom-tool/README.md) | A native tool factory, raw result schema and consumer check |
+| [Custom-tool example](skills/flue-workflows/examples/custom-tool/README.md) | A tool mounted in `worker.mjs`, a result schema and a consumer check |
 
 Prerequisites: Node 22.19+, npm, Git, macOS/Linux. CI runs the runtime and
 example tests on both platforms with Node 22.19 and 26.5, using real Flue,
@@ -45,12 +45,12 @@ mkdir "$ROOT"
 cp -R "$SKILL/examples/coding" "$ROOT/program"
 node "$ROOT/program/create-fixture.mjs" "$ROOT/source" > "$ROOT/baseline.json"
 node "$SKILL/scripts/setup.mjs" "$ROOT/workflow-space"
-node "$ROOT/workflow-space/flue.mjs" doctor --model openai-codex/gpt-5.5 --auth pi
+node "$ROOT/workflow-space/flue.mjs" doctor --model openai-codex/gpt-6.2-sol --auth pi
 echo '{"source": "'"$ROOT"'/source", "include": ["identity", "slug", "sum"]}' > "$ROOT/args.json"
 node "$ROOT/workflow-space/flue.mjs" check "$ROOT/program/program.mjs"
 node "$ROOT/workflow-space/flue.mjs" run "$ROOT/program/program.mjs" \
   --id coding-1 --cwd "$ROOT/source" \
-  --model openai-codex/gpt-5.5 --auth pi --access unrestricted \
+  --model openai-codex/gpt-6.2-sol --auth pi --access unrestricted \
   --args-file "$ROOT/args.json"
 node "$ROOT/workflow-space/flue.mjs" inspect coding-1 > "$ROOT/inspection.json"
 node "$ROOT/program/verify.mjs" "$ROOT/inspection.json" "$ROOT/baseline.json" "$ROOT/args.json"
@@ -78,8 +78,8 @@ described in the [API reference](skills/flue-workflows/references/api.md#operate
 
 ## Live verification
 
-2026-10-01, macOS, Node 26.5, Flue 2.2.2 and pi-ai 0.87.1, via `--auth pi`,
-each from a fresh `setup.mjs` install, once with `openai-codex/gpt-5.5`
+2026-12-08, macOS, Node 26.13, Flue 3.0.0-beta.1 and pi-ai 1.8.0, via `--auth pi`,
+from a fresh `setup.mjs` install, once with `openai-codex/gpt-6.2-sol`
 (ChatGPT subscription) and once with `anthropic/claude-opus-5-5` (Claude
 subscription):
 
@@ -88,10 +88,9 @@ subscription):
   `complete` for `identity`, `slug` and `sum` with the original source, HEAD
   and index unchanged; `resume` reused all four with no new worker dispatches.
 - The [custom-tool example](skills/flue-workflows/examples/custom-tool/README.md):
-  `verify.mjs` passed, including the journaled `text_facts` tool completion.
+  `verify.mjs` passed, including the record only the `text_facts` tool writes.
 - No token appeared in any run file.
 
-Hard-kill, `SIGTERM` and receipt-free keyed recovery are covered by the
-automated real-Flue suite, not these trials. The hard-kill test checks that
-resume reuses the original submission ID, rather than merely finishing another
-submission.
+Hard kills, `SIGTERM`, deadlines across a crash, a kill during a tool call and
+100 workers under a 256 open-file limit are covered by the automated real-Flue
+suite, not these trials.

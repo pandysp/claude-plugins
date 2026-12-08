@@ -62,7 +62,7 @@ Report blocked if you cannot meet the contract; a claimed pass is checked indepe
       const review = await run.agent(`Independently check cases/${item.id}/implementation.mjs against: ${item.contract}
 Run ${candidate.command}. Do not edit. Explain any counterexample or missing required behavior.`, {
         key: `verify:${item.id}:${candidate.revision}`, label: item.id, phase: 'Verify',
-        cwd: candidate.candidate, isolation: 'snapshot', tools: ['read', 'bash'], schema: verifyShape,
+        cwd: candidate.candidate, isolation: 'snapshot', schema: verifyShape,
       });
       const checked = await check(source, candidate.candidate, item.id, run.signal);
       if (review === null || !review.passed || !checked.passed) return {

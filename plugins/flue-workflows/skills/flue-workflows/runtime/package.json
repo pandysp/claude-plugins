@@ -10,10 +10,11 @@
     "test": "node --test --test-reporter=tap test/*.test.mjs"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "0.87.1",
-    "@flue/runtime": "2.2.2",
-    "@pandysp/flue-hydra": "0.1.1",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@flue/runtime": "3.0.0-beta.1",
+    "@flue/sdk": "3.0.0-beta.1",
     "ajv": "8.20.0",
-    "ajv-formats": "3.0.1"
+    "ajv-formats": "3.0.1",
+    "valibot": "1.6.0"
   }
 }

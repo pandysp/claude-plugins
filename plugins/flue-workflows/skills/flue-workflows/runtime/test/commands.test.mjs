@@ -1,3 +1,4 @@
+// Updated for Flue 3 by pi session b48f52aa-4649-4269-8a38-3735e216332b, 2026-12-08.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -7,18 +8,44 @@ import { join } from 'node:path';
 import { local } from '@flue/runtime/node';
 import { recordCommands, liveCommandGroups, killGroup } from '../lib/commands.mjs';
 
+// Pi's ExecutionEnv reads only the abort signal from a call's context.
+const context = { abortSignal: new AbortController().signal };
+async function run(sandbox, command) {
+  let stdout = '';
+  const result = await sandbox.exec(command, { onOutput: (text, _context, info) => { if (info.stream === 'stdout') stdout += text; } }, context);
+  if (!result.ok) throw result.error;
+  return { exitCode: result.value.exitCode, stdout };
+}
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
 test('shell commands run by Flue are recorded; git and other helpers are not', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'flue-commands-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const pids = [];
   const recorder = recordCommands(pid => pids.push(pid), error => { throw error; });
   t.after(recorder.stop);
-  const sandbox = await local({ cwd: dir }).createSandbox({ id: 'test' });
-  const result = await sandbox.exec('echo $$');
+  const sandbox = local({ cwd: dir }).createSandbox({ id: 'test' });
+  const result = await run(sandbox, 'echo $$');
   assert.equal(result.exitCode, 0);
   await new Promise((resolve, reject) => spawn('git', ['--version']).on('exit', resolve).on('error', reject));
   assert.deepEqual(pids, [Number(result.stdout.trim())]);
 });
+
+// Flue 3 (Pi's NodeExecutionEnv) kills a command's process group only on abort or timeout. A background
+// child of a command that exited normally keeps running unless the recorder kills it.
+for (const recorded of [false, true]) {
+  test(recorded ? 'the recorder kills a background child its finished command left behind' : 'without the recorder, a background child outlives its finished command', async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'flue-commands-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const recorder = recorded ? recordCommands(() => {}, error => { throw error; }) : null;
+    t.after(() => recorder?.stop());
+    const { stdout } = await run(local({ cwd: dir }).createSandbox({ id: 'test' }), 'sleep 30 >/dev/null 2>&1 & echo $!');
+    const child = Number(stdout.trim());
+    t.after(() => { try { process.kill(child, 'SIGKILL'); } catch {} });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(alive(child), !recorded);
+  });
+}
 
 test('a recorded process group that is still alive is reported until it exits', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'flue-commands-'));

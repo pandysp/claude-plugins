@@ -43,10 +43,12 @@ Before running, establish:
 - **Coverage:** define complete, partial and failed outcomes; report discovered,
   attempted, failed and deliberately omitted work. A finished program, valid
   JSON or a vote count does not prove the answer is true or complete.
-- **What workers can see:** workers cannot see images. Flue's `read` tool
-  returns a PNG or JPEG as garbled text, with no error. Do not ask workers to
-  check rendered pages, screenshots or charts; look at them in the main
-  session. Drop this note once [flue#863](https://github.com/withastro/flue/issues/863) is fixed.
+- **What workers can see:** a worker with a sandbox reads its working
+  directory's `AGENTS.md`/`CLAUDE.md` and `.agents/skills/` (Flue 3 does this),
+  and its `bash` gets only `PATH`, `HOME`, `USER` and similar, not your shell's
+  environment. Command-line tools that read keys from files or a keychain work;
+  a tool that needs a key in the environment fails. Workers can see PNG and
+  JPEG images up to 2000×2000 pixels.
 
 ## Setup and first program
 
@@ -58,7 +60,7 @@ plugin README for tested versions.
 
 ```sh
 node /absolute/path/to/this/skill/scripts/setup.mjs /absolute/workflow-space
-node /absolute/workflow-space/flue.mjs doctor --model openai-codex/gpt-5.5 --auth pi
+node /absolute/workflow-space/flue.mjs doctor --model openai-codex/gpt-6.2-sol --auth pi
 ```
 
 Create a small standalone **program directory**, for example
@@ -75,7 +77,6 @@ export default async function (run, args) {
 was found. Use tools to check your claim; do not modify files.`, {
       key: `inspect:${file}`,
       label: file,
-      tools: ['read', 'grep', 'glob'],
       schema: {
         type: 'object',
         properties: { defect: { type: 'boolean' }, evidence: { type: 'string' } },
@@ -100,7 +101,7 @@ Put actual JSON in `args.json`, such as `{"files":["src/a.mjs","src/b.mjs"]}`:
 node /absolute/workflow-space/flue.mjs check /absolute/programs/audit/program.mjs
 node /absolute/workflow-space/flue.mjs run /absolute/programs/audit/program.mjs \
   --id audit-1 --cwd /absolute/source-repo \
-  --model openai-codex/gpt-5.5 --auth pi --access unrestricted \
+  --model openai-codex/gpt-6.2-sol --auth pi --access unrestricted \
   --args-file /absolute/args.json
 ```
 
@@ -131,18 +132,12 @@ records a failure. `parallel` and `pipeline` return `null` for such failed items
 configuration, safety-limit and cancellation errors stop the run instead.
 Never filter nulls and then call the work complete.
 
-## Review heads (optional, only with the user's agreement)
+## Review heads (not available yet)
 
-A worker can have review heads: pi-hydra head files that check its answer before it
-is returned, so the worker corrects itself in the same response. They add time and
-requests, so **suggest** them where a second look pays off (for example arithmetic,
-security-sensitive edits or claims that need evidence) and add them only if the user
-agrees. Do not add heads by default. pi-hydra's
-[navigator](https://github.com/pandysp/pi-hydra/blob/main/heads/navigator.md) and
-[simplifier](https://github.com/pandysp/pi-hydra/blob/main/heads/simplifier.md) heads
-are examples to copy beside the program or adapt. Anthropic and OpenAI Codex models
-only, judge heads only, advisory rather than a gate. See
-[Review heads](references/api.md#review-heads).
+Review heads (pi-hydra head files that check a worker's answer before it is
+returned) are not available on Flue 3 yet; they will come from pi-hydra's Flue
+entry. A `heads` option is refused. Until then, check important answers yourself
+or with a separate verifier worker.
 
 ## Coding workers and delivery
 
@@ -152,12 +147,16 @@ inputs. It disables hooks/signing and removes the source remote. No original
 index or working tree is changed by provisioning or collection. Ignored inputs
 are not copied; install needed dependencies inside the worker's copy.
 
-Workers can run `read`, `write`, `edit`, `bash`, `grep` and `glob`. Without a
+Workers can run Pi's `read`, `write`, `edit` and `bash` (search with `bash`;
+there is no `grep` or `glob` tool). `sandbox: false` gives a worker none of them,
+for example to merge or summarize input it gets in its prompt. Without a
 snapshot, their working directory is the supplied source directory: edits are
 **direct edits**, not staged proposals. Do not run competing writers there.
 Commands must stay in the foreground with bounded timeouts. Do not leave
-servers, daemons or detached work behind. Flue may re-run an interrupted worker
-(up to 3 attempts), so write prompts that are safe to run again.
+servers, daemons or detached work behind. After a crash, Flue continues an
+interrupted worker: a tool call that was running is not repeated but reported to
+the worker as interrupted, and the worker may run it again. Write prompts that
+are safe to run again.
 
 `run.artifacts()` and `inspect` return retained workspace/patch paths. Collecting
 captures committed changes, working-tree edits and non-ignored untracked files,
@@ -179,11 +178,7 @@ owner finishes, fails or is cancelled. Read its
 `result` file and retained artifacts. `execution: finished` means JavaScript
 returned, not that every requested input was covered. Worker/composition errors
 produce exit 2 even if the program returns a useful partial result; fatal errors
-or cancellation produce exit 1. Exit 2 also means answers of workers with review
-heads went unchecked: the summary's `unchecked` list gives each one's task, head
-files and answer. Check those answers yourself against the head files, or rerun
-those workers under new keys; the list and exit 2 stay as the record of the
-original run.
+or cancellation produce exit 1.
 
 Start `run` and `resume` in the background (the host's background task, or
 `tmux`): a foreground command can be stopped by the host's tool timeout long
@@ -202,23 +197,13 @@ until tail -n +$((n+1)) "$E" | grep -qE '"type":"(worker-(completed|failed)|phas
 done
 ```
 
-Then run `inspect` to see what changed. `inspect` itself exits 0, so when the
-owner has exited, read the summary's `unchecked` list rather than relying on exit
-codes. It holds full answers and can be large; write the summary to a file and
-read it entry by entry so no output limit cuts it off:
-
-```bash
-S="$W/runs/$ID/summary.json"; node "$W/flue.mjs" inspect "$ID" > "$S"
-node -e 'console.log(require(process.argv[1]).unchecked.length)' "$S"   # 0: every answer with heads was checked
-node -e 'const { key, prompt, heads, answer } = require(process.argv[1]).unchecked[+process.argv[2]];
-  console.log(JSON.stringify({ key, prompt, heads }), "\n", JSON.stringify(answer))' "$S" 0   # then 1, 2, ...
-```
+Then run `inspect` to see what changed.
 
 A signal (Ctrl-C, a host
 timeout) only stops the owner: `inspect` shows `execution: interrupted` and
-`resume` continues after about 30 seconds, within the worker `--timeout`, which
-counts from each worker's first start; each interruption uses one of a worker's
-3 attempts. Only `cancel` discards in-flight work.
+`resume` continues at once. The worker `--timeout` counts from each worker's
+first start, across interruptions: a worker resumed after its deadline fails.
+Only `cancel` discards in-flight work.
 
 `resume` re-enters the pinned program from the beginning and reuses saved jobs
 by key: completed results are returned, failed/aborted jobs stay `null`, and

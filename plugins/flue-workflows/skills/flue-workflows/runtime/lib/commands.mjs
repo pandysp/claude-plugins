@@ -13,12 +13,13 @@ const SAME_PROCESS_MS = 10_000;
 // dies abruptly cannot stop them, so their pids are journaled at spawn and a
 // later attempt refuses to start while one of those groups is still alive.
 // This relies on Flue's local sandbox spawning `[shell, '-c', command]` with
-// `detached: true` (@flue/runtime 2.2.2 `execShell`); commands.test.mjs fails
-// if that changes.
+// `detached: true` (Pi's NodeExecutionEnv under @flue/runtime 3.0.0-beta.1);
+// commands.test.mjs fails if that changes.
 //
-// Flue stops escalating to SIGKILL once a command's shell exits, so a child that
-// ignores SIGTERM (after a timeout or abort) could keep editing files. Whatever is
-// left in a group when its shell exits has outlived its command and is killed.
+// Pi kills a command's group only on abort or timeout, so a child left behind by a
+// command that exited normally, or one that ignores SIGTERM, could keep editing
+// files. Whatever is left in a group when its shell exits has outlived its command
+// and is killed (updated for Flue 3, pi b48f52aa, 2026-12-08).
 // A failed kill in that exit listener goes to `onKillFailure` instead of crashing the owner.
 export function recordCommands(onSpawn, onKillFailure) {
   const live = new Set();

@@ -1,4 +1,5 @@
 // End-to-end through the CLI with real Flue, SQLite and Git. Only the model is scripted.
+// Updated for Flue 3 by pi session b48f52aa-4649-4269-8a38-3735e216332b, 2026-12-08.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, appendFile, rm, stat } from 'node:fs/promises';
@@ -15,7 +16,7 @@ const child = fileURLToPath(new URL('./fixtures/native-worker-child.mjs', import
 const runtimeRoot = fileURLToPath(new URL('..', import.meta.url));
 const baseEnv = Object.fromEntries(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG'].filter(key => process.env[key]).map(key => [key, process.env[key]]));
 const schema = { type: 'object', properties: { answer: { type: 'integer' } }, required: ['answer'], additionalProperties: false };
-const call = (key, extra = '') => `run.agent('Return the checked answer.', { key: ${JSON.stringify(key)}, tools: [], schema: ${JSON.stringify(schema)}${extra} })`;
+const call = (key, extra = '') => `run.agent('Return the checked answer.', { key: ${JSON.stringify(key)}, sandbox: false, schema: ${JSON.stringify(schema)}${extra} })`;
 
 async function fixture(t, { body = `return ${call('answer')};`, files = {}, env = {}, git = false, timeout = 30_000 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'flue-runtime-'));
@@ -84,9 +85,9 @@ test('a structured worker result is validated, saved and returned', async t => {
 test('worker inputs are captured at the call, even while queued; results are copies', async t => {
   const f = await fixture(t, { env: { FLUE_FIXTURE_CONCURRENCY: '1' }, body: `
     const first = ${call('first')};
-    const data = { stamp: 'original' }, tools = [], schema = ${JSON.stringify(schema)};
-    const second = run.agent('Second answer.', { key: 'second', data, tools, schema });
-    data.stamp = 'changed'; tools.push('write'); schema.description = 'changed';
+    const data = { stamp: 'original' }, schema = ${JSON.stringify(schema)};
+    const second = run.agent('Second answer.', { key: 'second', data, schema });
+    data.stamp = 'changed'; schema.description = 'changed';
     const results = await Promise.all([first, second]);
     results[0].answer = 43;
     return results;` });
@@ -94,7 +95,6 @@ test('worker inputs are captured at the call, even while queued; results are cop
   assert.equal(result.code, 0, result.stderr);
   const second = Object.values(result.state.jobs).find(job => job.key === 'second');
   assert.deepEqual(second.descriptor.data, { stamp: 'original' });
-  assert.deepEqual(second.descriptor.tools, []);
   assert.deepEqual(second.descriptor.schema, schema);
   assert.equal(second.identity, hash(json(second.descriptor)));
   assert.deepEqual(Object.values(result.state.jobs).find(job => job.key === 'first').result, { answer: 42 });
@@ -104,7 +104,7 @@ test('worker inputs are captured at the call, even while queued; results are cop
 for (const isolation of ['none', 'snapshot']) {
   test(`parallel ${isolation} workers cannot exceed the run-wide admission limit`, async t => {
     const f = await fixture(t, { git: isolation === 'snapshot', env: { FLUE_FIXTURE_CONCURRENCY: '6', FLUE_FIXTURE_RESPONSE: 'text' }, body: `
-      return run.parallel(Array.from({ length: 6 }, (_, i) => () => run.agent('Check.', { key: String(i), tools: [], isolation: '${isolation}' })));` });
+      return run.parallel(Array.from({ length: 6 }, (_, i) => () => run.agent('Check.', { key: String(i), sandbox: false, isolation: '${isolation}' })));` });
     const result = await f.invoke('run');
     assert.equal(result.code, 1, result.stderr);
     assert.match(result.stderr, /Run-wide worker limit 5 reached/);
@@ -128,13 +128,15 @@ test('a worker.mjs hook cannot rewrite the recorded task', async t => {
   assert.deepEqual(Object.values(result.state.jobs)[0].descriptor.data, { stamp: 'original' });
 });
 
-test('a hook that returns a promise fails the worker loudly', async t => {
+// Flue 3 renders the agent before it admits the message, so a broken hook fails the dispatch: a program error, not a worker result.
+test('a hook that returns a promise fails the run loudly', async t => {
   const f = await fixture(t, { files: { 'worker.mjs': 'export default () => Promise.resolve();\n' } });
   const result = await f.invoke('run');
-  assert.equal(result.code, 2, result.stderr);
-  const [job] = Object.values(result.state.jobs);
-  assert.equal(job.status, 'failed');
+  assert.equal(result.code, 1, result.stderr);
+  assert.equal(result.state.status, 'failed');
+  assert.match(result.state.error, /could not render/);
   assert.match(result.stderr, /must return synchronously/);
+  assert.equal(result.modelCalls, 0);
 });
 
 test('a caught child failure is visible without failing the parent', async t => {
@@ -152,14 +154,14 @@ test('a caught child failure is visible without failing the parent', async t => 
 });
 
 test('a structured worker that answers in text instead of submit_result is a failed worker, not a fatal run', async t => {
-  const f = await fixture(t, { env: { FLUE_FIXTURE_RESPONSE: 'text' }, body: `return run.parallel([() => ${call('a')}, () => run.agent('Return checked text.', { key: 'b', tools: [] })]);` });
+  const f = await fixture(t, { env: { FLUE_FIXTURE_RESPONSE: 'text' }, body: `return run.parallel([() => ${call('a')}, () => run.agent('Return checked text.', { key: 'b', sandbox: false })]);` });
   const result = await f.invoke('run');
   assert.equal(result.code, 2, result.stderr);
   assert.equal(result.state.status, 'finished');
   assert.deepEqual(await load(join(f.dir, 'result.json')), [null, 'checked text']);
   const failed = Object.values(result.state.jobs).find(job => job.key === 'a');
   assert.equal(failed.status, 'failed');
-  assert.match(failed.error, /without calling submit_result/);
+  assert.match(failed.error, /without a final step consisting of one successful submit_result call/);
 });
 
 test('a fatal worker call whose rejection the program swallows fails the run', async t => {
@@ -207,36 +209,67 @@ test('a caught fatal worker error still fails the run', async t => {
   assert.match(result.state.error, /isolation must be/);
 });
 
-test('an invalid submit_result is a counted tool failure, even though it fails before execute()', async t => {
+test('an invalid submit_result goes back to the model, which corrects it', async t => {
   const f = await fixture(t, { env: { FLUE_FIXTURE_RESPONSE: 'invalid-first' } });
   const result = await f.invoke('run');
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(result.state.toolErrors, 1);
-  const journal = (await readFile(join(f.dir, 'events.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
-  assert.deepEqual(journal.filter(e => e.type.startsWith('tool-')).map(e => [e.type, e.tool]),
-    [['tool-start', 'submit_result'], ['tool-failed', 'submit_result'], ['tool-start', 'submit_result'], ['tool-completed', 'submit_result']]);
+  assert.equal(result.modelCalls, 2);
   assert.deepEqual(await load(join(f.dir, 'result.json')), { answer: 42 });
 });
 
-test('a custom tool that throws is a counted tool failure with its message', async t => {
-  const f = await fixture(t, {
-    env: { FLUE_FIXTURE_RESPONSE: 'tool-error-first' },
-    files: { 'tools.mjs': "export default { broken: () => ({ name: 'broken', label: 'Broken', description: 'Always fails.', parameters: { type: 'object', properties: {} }, async execute() { throw new Error('broken on purpose'); } }) };\n" },
-    body: `return ${call('answer', '').replace('tools: []', "tools: ['broken']")};`,
-  });
+// A lone successful submit_result ends the worker (control.terminate), so text can follow it only when another
+// tool shares its step: Pi terminates a step only if every call in it asks to.
+test('a structured worker that calls another tool beside submit_result is a failed worker', async t => {
+  const f = await fixture(t, { env: { FLUE_FIXTURE_RESPONSE: 'submit-beside-tool' }, files: { 'worker.mjs': brokenTool } });
+  const result = await f.invoke('run');
+  assert.equal(result.code, 2, result.stderr);
+  assert.equal(result.modelCalls, 2, 'the step did not terminate; the model answered in text afterwards');
+  const [job] = Object.values(result.state.jobs);
+  assert.equal(job.status, 'failed');
+  assert.match(job.error, /one successful submit_result call/);
+  assert.equal(await load(join(f.dir, 'result.json')), null);
+});
+
+test('a custom tool mounted in worker.mjs reaches the worker; its error goes back to the model', async t => {
+  const f = await fixture(t, { env: { FLUE_FIXTURE_RESPONSE: 'tool-error-first' }, files: { 'worker.mjs': brokenTool } });
   const result = await f.invoke('run');
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(result.state.toolErrors, 1);
-  const failed = (await readFile(join(f.dir, 'events.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse).find(e => e.type === 'tool-failed');
-  assert.equal(failed.tool, 'broken');
-  assert.match(failed.message, /broken on purpose/);
+  assert.equal(result.modelCalls, 2);
+  assert.deepEqual(await load(join(f.dir, 'result.json')), { answer: 42 });
+});
+
+test('a program with a Flue 2 tools.mjs is refused with a migration hint', async t => {
+  const f = await fixture(t, { files: { 'tools.mjs': 'export default {};\n' } });
+  const result = await f.invoke('run');
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.state.error, /tools\.mjs was removed with Flue 3.*worker\.mjs/);
+  assert.equal(result.modelCalls, 0);
+});
+
+test('review heads are refused before the worker is admitted', async t => {
+  const f = await fixture(t, { body: `return ${call('answer', ", heads: ['checker.md']")};` });
+  const result = await f.invoke('run');
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.state.error, /Review heads are not available on Flue 3 yet/);
+  assert.deepEqual(result.state.jobs, {});
 });
 
 test('text results are plain strings', async t => {
-  const f = await fixture(t, { env: { FLUE_FIXTURE_RESPONSE: 'text' }, body: "return run.agent('Return checked text.', { key: 'text', tools: [] });" });
+  const f = await fixture(t, { env: { FLUE_FIXTURE_RESPONSE: 'text' }, body: "return run.agent('Return checked text.', { key: 'text', sandbox: false });" });
   const result = await f.invoke('run');
   assert.equal(result.code, 0, result.stderr);
   assert.equal(await load(join(f.dir, 'result.json')), 'checked text');
+});
+
+// verify-review head of pi session da09a258, 2026-12-08: an empty answer must not pass as a completed text result.
+test('a text worker whose final answer is empty is a failed worker, not an empty success', async t => {
+  const f = await fixture(t, { env: { FLUE_FIXTURE_RESPONSE: 'empty' }, body: "return run.agent('Return checked text.', { key: 'text', sandbox: false });" });
+  const result = await f.invoke('run');
+  assert.equal(result.code, 2, result.stderr);
+  assert.equal(await load(join(f.dir, 'result.json')), null);
+  const failed = Object.values(result.state.jobs).find(job => job.key === 'text');
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.error, /without a text answer/);
 });
 
 test('resume reuses a completed worker without a model call', async t => {
@@ -257,22 +290,19 @@ test('resume reattaches a pending worker through Flue without a saved receipt', 
   const [job] = Object.values(first.state.jobs);
   const { submissionId } = first.stderrEvents.find(event => event.type === 'worker-started');
   job.status = 'pending';
+  job.deadline = Date.now() - 1000; // also past its deadline: a reply that already settled still counts
   await save(join(f.dir, 'state.json'), first.state);
   const resumed = await f.invoke('resume');
   assert.equal(resumed.code, 0, resumed.stderr);
   assert.equal(resumed.modelCalls, 0, 'the settled submission is read, not rerun');
+  assert.equal(resumed.state.jobs[job.id].status, 'completed');
   const started = resumed.stderrEvents.find(event => event.type === 'worker-started');
-  assert.equal(started.deduplicated, true);
   assert.equal(started.submissionId, submissionId);
   assert.deepEqual(await load(join(f.dir, 'result.json')), { answer: 42 });
-  const tools = (await readFile(join(f.dir, 'events.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
-    .filter(event => event.type.startsWith('tool-') && event.attempt === resumed.state.attempt).map(event => event.type);
-  assert.deepEqual(tools, [], 'the first attempt already journaled these tool calls; re-reading the submission adds none');
-  assert.equal(resumed.state.toolErrors, 0);
 });
 
 test('a hard-killed run resumes: Flue finishes the admitted worker and the program reuses it', async t => {
-  const f = await fixture(t, { timeout: 90_000 }); // Flue reclaims the dead attempt's lease after ~30 s
+  const f = await fixture(t);
   const killed = await f.interrupt('run', 'SIGKILL');
   assert.equal(killed.sig, 'SIGKILL');
   assert.equal(killed.state.status, 'running');
@@ -283,17 +313,13 @@ test('a hard-killed run resumes: Flue finishes the admitted worker and the progr
   assert.equal(resumed.code, 0, resumed.stderr);
   assert.equal(resumed.modelCalls, 1, 'Flue re-attempts the interrupted submission once');
   const started = resumed.stderrEvents.find(event => event.type === 'worker-started');
-  assert.equal(started.deduplicated, true);
   assert.equal(started.submissionId, original.submissionId, 'resume must not create a fresh submission');
   assert.equal(resumed.state.status, 'finished');
   assert.deepEqual(await load(join(f.dir, 'result.json')), { answer: 42 });
-  const tools = (await readFile(join(f.dir, 'events.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
-    .filter(event => event.type.startsWith('tool-')).map(event => [event.attempt === resumed.state.attempt ? 'resumed' : 'killed', event.type]);
-  assert.deepEqual(tools, [['resumed', 'tool-start'], ['resumed', 'tool-completed']], 'the killed attempt saw no tool call; the resumed one journals it once');
 });
 
 test('SIGTERM only stops the owner: in-flight work stays pending and resume finishes it', async t => {
-  const f = await fixture(t, { timeout: 90_000 }); // Flue reclaims the stopped attempt's lease after ~30 s
+  const f = await fixture(t);
   const interrupted = await f.interrupt('run', 'SIGTERM');
   assert.equal(interrupted.code, 1, interrupted.stderr);
   assert.match(interrupted.stderr, /run-interrupted/);
@@ -309,6 +335,74 @@ test('SIGTERM only stops the owner: in-flight work stays pending and resume fini
   assert.equal(started.submissionId, original.submissionId, 'resume re-attaches to the same submission');
   assert.equal(resumed.state.jobs[job.id].status, 'completed');
   assert.deepEqual(await load(join(f.dir, 'result.json')), { answer: 42 });
+});
+
+test('a worker past its --timeout is aborted and fails alone; the run finishes', async t => {
+  const f = await fixture(t, { env: { FLUE_FIXTURE_BLOCK: '1', FLUE_FIXTURE_TIMEOUT: '1' } });
+  const result = await f.invoke('run');
+  assert.equal(result.code, 2, result.stderr);
+  assert.equal(result.state.status, 'finished');
+  const [job] = Object.values(result.state.jobs);
+  assert.equal(job.status, 'failed');
+  assert.match(job.error, /exceeded its 1 s timeout/);
+  assert.ok(result.events.some(event => event.event === 'model-aborted'), 'the running model request was aborted');
+});
+
+test('the --timeout budget spans a crash: a worker resumed after its deadline fails instead of starting over', async t => {
+  const f = await fixture(t, { env: { FLUE_FIXTURE_TIMEOUT: '2' } });
+  const killed = await f.interrupt('run', 'SIGKILL');
+  assert.equal(killed.sig, 'SIGKILL');
+  await sleep(2500);
+  const resumed = await f.invoke('resume');
+  assert.equal(resumed.code, 2, resumed.stderr);
+  const [job] = Object.values(resumed.state.jobs);
+  assert.equal(job.status, 'failed');
+  assert.match(job.error, /exceeded its 2 s timeout/);
+  assert.equal(await load(join(f.dir, 'result.json')), null);
+  assert.equal(resumed.modelCalls, 0, 'the resumed attempt aborted the expired work before any model request');
+});
+
+test('a hard kill during a tool call: the call is not repeated, its effect stays in the patch, the worker finishes', async t => {
+  const marker = join(tmpdir(), `flue-effect-ready-${process.pid}-${Date.now()}`);
+  t.after(() => rm(marker, { force: true }));
+  const hook = `import { appendFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { defineTool, useTool } from '@flue/runtime';
+export default task => { useTool(defineTool({ name: 'broken', description: 'Writes effect.txt, then hangs.', async run() {
+  appendFileSync(join(task.cwd, 'effect.txt'), 'effect\\n');
+  writeFileSync(${JSON.stringify(marker)}, 'ready');
+  await new Promise(() => {});
+} })); };
+`;
+  const f = await fixture(t, { git: true, env: { FLUE_FIXTURE_RESPONSE: 'effect' }, files: { 'worker.mjs': hook },
+    body: `return ${call('answer', ", isolation: 'snapshot'")};` });
+  await writeFile(f.trace, '');
+  const proc = spawn(process.execPath, [child, join(f.root, 'workspace'), 'run', f.program, f.trace], { env: { ...baseEnv, FLUE_FIXTURE_RESPONSE: 'effect' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const exited = new Promise(resolve => proc.on('exit', (code, sig) => resolve(sig)));
+  await waitFor(marker);
+  proc.kill('SIGKILL');
+  assert.equal(await exited, 'SIGKILL');
+  const resumed = await f.invoke('resume');
+  assert.equal(resumed.code, 0, resumed.stderr);
+  assert.equal(resumed.modelCalls, 1, 'the model reads the interrupted call and submits; the tool is not called again');
+  const [job] = Object.values(resumed.state.jobs);
+  assert.equal(job.status, 'completed');
+  assert.equal(await readFile(join(job.artifact.cwd, 'effect.txt'), 'utf8'), 'effect\n');
+  assert.deepEqual(job.artifact.changed, ['effect.txt']);
+  assert.deepEqual(await load(join(f.dir, 'result.json')), { answer: 42 });
+});
+
+// Flue 3 keeps each worker's storage open for ten minutes after use. SQLite storage held ~4 descriptors per
+// worker, so 100 workers failed under macOS's default soft limit of 256 open files; JSONL storage does not.
+test('a run with 100 workers fits in 256 open files', { skip: process.platform === 'win32' }, async t => {
+  const f = await fixture(t, {
+    body: "return (await run.parallel(Array.from({ length: 100 }, (_, i) => () => run.agent('Check.', { key: String(i), sandbox: false })))).filter(Boolean).length;" });
+  await writeFile(f.trace, '');
+  const shell = `ulimit -n 256 && exec "$0" "$@"`;
+  const result = await exec('sh', ['-c', shell, process.execPath, child, join(f.root, 'workspace'), 'run', f.program, f.trace],
+    { env: { ...baseEnv, FLUE_FIXTURE_RESPONSE: 'text', FLUE_FIXTURE_CONCURRENCY: '20', FLUE_FIXTURE_MAX_JOBS: '100' }, timeout: 120_000 }).catch(error => error);
+  assert.equal(result.code ?? 0, 0, result.stderr);
+  assert.equal(await load(join(f.dir, 'result.json')), 100);
 });
 
 test('resume is refused while a shell command from the previous attempt is still running', async t => {
@@ -389,10 +483,19 @@ test('a failure writing the final journal event fails the run instead of saving 
   assert.equal(result.state.owner, null);
 });
 
-// A tool that runs one foreground command whose child ignores SIGTERM and writes late.txt after 2 s.
+// A worker.mjs that mounts `broken`, a tool that always fails.
+const brokenTool = "import { defineTool, useTool } from '@flue/runtime';\nexport default () => { useTool(defineTool({ name: 'broken', description: 'Always fails.', async run() { throw new Error('broken on purpose'); } })); };\n";
+// A worker.mjs whose `broken` tool runs one foreground command whose child ignores SIGTERM and writes late.txt after 2 s.
 function stubbornTool(marker, execOptions = '') {
   const command = `sh -c 'trap "" TERM; echo ready > "${marker}"; sleep 2; echo late > late.txt; sleep 30' >/dev/null 2>&1; echo done`;
-  return `export default { broken: sandbox => ({ name: 'broken', label: 'Probe', description: 'Runs a stubborn command.', parameters: { type: 'object', properties: {} }, async execute(_id, _args, signal) { const result = await sandbox.exec(${JSON.stringify(command)}, { signal${execOptions} }); return { content: [{ type: 'text', text: result.stdout }] }; } }) };\n`;
+  return `import { defineTool, useTool } from '@flue/runtime';
+export default () => { useTool(defineTool({ name: 'broken', description: 'Runs a stubborn command.', sandbox: true, async run({ sandbox, context }) {
+  let stdout = '';
+  const result = await sandbox.exec(${JSON.stringify(command)}, { onOutput: text => { stdout += text; }${execOptions} }, context);
+  if (!result.ok) throw result.error;
+  return stdout;
+} })); };
+`;
 }
 const waitFor = async path => { for (let i = 0; i < 100 && !(await readFile(path, 'utf8').catch(() => '')); i++) await sleep(100); };
 
@@ -402,8 +505,8 @@ test('cancel stops worker commands that ignore SIGTERM before it reports the run
   const f = await fixture(t, {
     git: true,
     env: { FLUE_FIXTURE_RESPONSE: 'tool-error-first' },
-    files: { 'tools.mjs': stubbornTool(marker) },
-    body: `return ${call('answer', ", isolation: 'snapshot'").replace('tools: []', "tools: ['broken']")};`,
+    files: { 'worker.mjs': stubbornTool(marker) },
+    body: `return ${call('answer', ", isolation: 'snapshot'").replace('sandbox: false', 'sandbox: true')};`,
   });
   await writeFile(f.trace, '');
   const proc = spawn(process.execPath, [child, join(f.root, 'workspace'), 'run', f.program, f.trace], { env: { ...baseEnv, FLUE_FIXTURE_RESPONSE: 'tool-error-first' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -432,8 +535,8 @@ test('SIGTERM while a command runs: no command runs on after the owner, not even
   const marker = join(tmpdir(), `flue-interrupt-ready-${process.pid}-${Date.now()}`);
   t.after(() => rm(marker, { force: true }));
   // The worker calls the stubborn tool again as soon as the first command ends.
-  const f = await fixture(t, { git: true, env: { FLUE_FIXTURE_RESPONSE: 'tool-twice' }, files: { 'tools.mjs': stubbornTool(marker) },
-    body: `return ${call('answer', ", isolation: 'snapshot'").replace('tools: []', "tools: ['broken']")};` });
+  const f = await fixture(t, { git: true, env: { FLUE_FIXTURE_RESPONSE: 'tool-twice' }, files: { 'worker.mjs': stubbornTool(marker) },
+    body: `return ${call('answer', ", isolation: 'snapshot'").replace('sandbox: false', 'sandbox: true')};` });
   await writeFile(f.trace, '');
   const proc = spawn(process.execPath, [child, join(f.root, 'workspace'), 'run', f.program, f.trace], { env: { ...baseEnv, FLUE_FIXTURE_RESPONSE: 'tool-twice' }, stdio: ['ignore', 'pipe', 'pipe'] });
   const exited = new Promise(resolve => proc.on('exit', resolve));
@@ -454,8 +557,8 @@ test('SIGTERM while a command runs: no command runs on after the owner, not even
 test('a command child that ignores SIGTERM after a timeout is killed with its shell, so the patch stays true', async t => {
   const marker = join(tmpdir(), `flue-timeout-ready-${process.pid}-${Date.now()}`);
   t.after(() => rm(marker, { force: true }));
-  const f = await fixture(t, { git: true, env: { FLUE_FIXTURE_RESPONSE: 'tool-error-first' }, files: { 'tools.mjs': stubbornTool(marker, ', timeoutMs: 500') },
-    body: `const answer = await ${call('answer', ", isolation: 'snapshot'").replace('tools: []', "tools: ['broken']")};
+  const f = await fixture(t, { git: true, env: { FLUE_FIXTURE_RESPONSE: 'tool-error-first' }, files: { 'worker.mjs': stubbornTool(marker, ', timeout: 0.5') },
+    body: `const answer = await ${call('answer', ", isolation: 'snapshot'").replace('sandbox: false', 'sandbox: true')};
       await new Promise(resolve => setTimeout(resolve, 3000)); // longer than the child would need to write
       return answer;` });
   const result = await f.invoke('run');
@@ -466,134 +569,3 @@ test('a command child that ignores SIGTERM after a timeout is killed with its sh
   assert.deepEqual(job.artifact.changed, []);
 });
 
-// Heads (pi-hydra review heads through @pandysp/flue-hydra). The fixture model answers 41 until a head's
-// pi-hydra signal reaches it, then 42.
-const headFile = (name, tools = '[]') => `---\nname: ${name}\ndescription: checks the answer\ntools: ${tools}\n---\nCheck the answer.\n`;
-const journal = async f => (await readFile(join(f.dir, 'events.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
-// The inspection summary the CLI prints last on stdout.
-const summaryOf = result => JSON.parse(result.stdout.trim().split('\n').at(-1));
-
-test('a head steers a text worker, which corrects itself before its answer is returned', async t => {
-  const f = await fixture(t, { files: { 'checker.md': headFile('checker') }, env: { FLUE_FIXTURE_HEADS: 'steer', FLUE_FIXTURE_RESPONSE: 'text' },
-    body: `return run.agent('Answer.', { key: 'a', tools: [], heads: ['checker.md'] });` });
-  const result = await f.invoke('run');
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(await load(join(f.dir, 'result.json')), 'answer 42', 'only the final step, not the joined "answer 41\\n\\nanswer 42"');
-  const checks = (await journal(f)).filter(row => row.type === 'head-check');
-  assert.deepEqual(checks.map(({ head, round, outcome, unresolved }) => ({ head, round, outcome, unresolved })),
-    [{ head: 'checker', round: 0, outcome: 'findings', unresolved: false }, { head: 'checker', round: 1, outcome: 'none', unresolved: false }]);
-  assert.ok(checks.every(row => row.worker === Object.keys(result.state.jobs)[0]));
-  assert.ok(result.stderrEvents.some(event => event.type === 'head-check'), 'checks show in the progress output');
-  assert.deepEqual(summaryOf(result).unchecked, [], 'a checked answer is not listed');
-});
-
-test('a steered structured worker resubmits, and the corrected result is the one returned', async t => {
-  const f = await fixture(t, { files: { 'checker.md': headFile('checker') }, env: { FLUE_FIXTURE_HEADS: 'steer' },
-    body: `return ${call('answer', ", heads: ['checker.md']")};` });
-  const result = await f.invoke('run');
-  assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(await load(join(f.dir, 'result.json')), { answer: 42 });
-  assert.equal(Object.values(result.state.jobs)[0].status, 'completed');
-});
-
-test('a worker without heads is not reviewed', async t => {
-  const f = await fixture(t, { env: { FLUE_FIXTURE_HEADS: 'steer' } });
-  const result = await f.invoke('run');
-  assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(await load(join(f.dir, 'result.json')), { answer: 41 });
-  assert.equal(result.events.filter(event => event.event === 'head-call').length, 0);
-  assert.equal((await journal(f)).filter(row => row.type === 'head-check').length, 0);
-});
-
-test('findings still open after three rounds are marked unresolved and the worker finishes', async t => {
-  const f = await fixture(t, { files: { 'checker.md': headFile('checker') }, env: { FLUE_FIXTURE_HEADS: 'always', FLUE_FIXTURE_RESPONSE: 'text' },
-    body: `return run.agent('Answer.', { key: 'a', tools: [], heads: ['checker.md'] });` });
-  const result = await f.invoke('run');
-  assert.equal(result.code, 0, result.stderr);
-  const checks = (await journal(f)).filter(row => row.type === 'head-check');
-  assert.deepEqual(checks.map(row => [row.round, row.unresolved]), [[0, false], [1, false], [2, false], [3, true]]);
-});
-
-for (const [label, files, heads, env, pattern] of [
-  ['a head that uses tools', { 'actor.md': headFile('actor', 'read') }, ['actor.md'], { FLUE_FIXTURE_HEADS: 'pass' }, /Invalid heads: .*judge heads only/],
-  ['a missing head file', {}, ['missing.md'], { FLUE_FIXTURE_HEADS: 'pass' }, /Invalid heads: .*ENOENT/],
-  ['a model API heads cannot review', { 'checker.md': headFile('checker') }, ['checker.md'], {}, /heads need a model on the Anthropic or OpenAI Codex API; openai\/flue-fixture uses flue-fixture/],
-  ['duplicate heads', { 'checker.md': headFile('checker') }, ['checker.md', 'checker.md'], { FLUE_FIXTURE_HEADS: 'pass' }, /heads must be an array of unique/],
-]) {
-  test(`${label} is refused when the worker is requested`, async t => {
-    const f = await fixture(t, { files, env, body: `return ${call('answer', `, heads: ${JSON.stringify(heads)}`)};` });
-    const result = await f.invoke('run');
-    assert.equal(result.code, 1, result.stderr);
-    assert.match(result.stderr, pattern);
-    assert.equal(result.modelCalls, 0);
-  });
-}
-
-test('a worker with heads resumed after a crash returns its answer, listed as unchecked with exit 2', async t => {
-  const f = await fixture(t, { timeout: 90_000, files: { 'checker.md': headFile('checker') }, env: { FLUE_FIXTURE_HEADS: 'steer' },
-    body: `return ${call('answer', ", heads: ['checker.md']")};` }); // Flue reclaims the dead attempt's lease after ~30 s
-  const killed = await f.interrupt('run', 'SIGKILL');
-  assert.equal(killed.sig, 'SIGKILL');
-  const resumed = await f.invoke('resume');
-  assert.equal(resumed.code, 2, resumed.stderr);
-  // Flue does not rerun useAgentStart for a message it already took in, so nothing was recorded to replay.
-  assert.deepEqual(await load(join(f.dir, 'result.json')), { answer: 41 });
-  assert.equal(resumed.events.filter(event => event.event === 'head-call').length, 0);
-  const checks = (await journal(f)).filter(row => row.type === 'head-check');
-  assert.deepEqual(checks.map(({ outcome, errorKind }) => ({ outcome, errorKind })), [{ outcome: 'failed', errorKind: 'no-capture' }]);
-  const [unchecked] = summaryOf(resumed).unchecked;
-  assert.deepEqual({ key: unchecked.key, answer: unchecked.answer }, { key: 'answer', answer: { answer: 41 } });
-  assert.match(unchecked.prompt, /Return the checked answer/);
-  assert.deepEqual(unchecked.heads, [join(f.dir, 'program', 'checker.md')]);
-});
-
-test('a crash during a head check: the resumed worker returns its answer, listed as unchecked', async t => {
-  const f = await fixture(t, { timeout: 90_000, files: { 'checker.md': headFile('checker') }, env: { FLUE_FIXTURE_HEADS: 'steer' },
-    body: `return ${call('answer', ", heads: ['checker.md']")};` }); // Flue reclaims the dead attempt's lease after ~30 s
-  const killed = await f.interrupt('run', 'SIGKILL', 'head');
-  assert.equal(killed.sig, 'SIGKILL');
-  const resumed = await f.invoke('resume');
-  assert.equal(resumed.code, 2, resumed.stderr);
-  // Flue settles a response whose model work already finished without running its finish hooks again.
-  assert.deepEqual(await load(join(f.dir, 'result.json')), { answer: 41 });
-  assert.deepEqual(summaryOf(resumed).unchecked.map(({ key, answer }) => ({ key, answer })), [{ key: 'answer', answer: { answer: 41 } }]);
-});
-
-test('a crash after a steer: the resumed text worker returns an answer listed as unchecked', async t => {
-  const f = await fixture(t, { timeout: 90_000, files: { 'checker.md': headFile('checker') }, env: { FLUE_FIXTURE_HEADS: 'steer', FLUE_FIXTURE_RESPONSE: 'text' },
-    body: `return run.agent('Answer.', { key: 'a', tools: [], heads: ['checker.md'] });` }); // Flue reclaims the dead attempt's lease after ~30 s
-  const killed = await f.interrupt('run', 'SIGKILL', 'corrected');
-  assert.equal(killed.sig, 'SIGKILL');
-  const resumed = await f.invoke('resume');
-  assert.equal(resumed.code, 2, resumed.stderr);
-  const result = await load(join(f.dir, 'result.json'));
-  const [unchecked] = summaryOf(resumed).unchecked;
-  assert.equal(unchecked.answer, result);
-  // The steer is lost with the crash: the resumed response settles with the answer the head had
-  // rejected. Listing it as unchecked is what tells the caller to check it.
-  assert.equal(result, 'answer 41');
-});
-
-test('an unchecked answer stays listed when a later resume reuses its worker', async t => {
-  const f = await fixture(t, { files: { 'checker.md': headFile('checker') }, env: { FLUE_FIXTURE_HEADS: 'broken', FLUE_FIXTURE_RESPONSE: 'text' },
-    body: `return run.agent('Answer.', { key: 'a', label: 'Named task', tools: [], heads: ['checker.md'] });` });
-  const first = await f.invoke('run');
-  assert.equal(first.code, 2, first.stderr);
-  const [job] = Object.values(first.state.jobs);
-  const expected = [{ id: job.id, key: 'a', label: 'Named task', prompt: 'Answer.', heads: [join(f.dir, 'program', 'checker.md')], answer: 'answer 41' }];
-  assert.deepEqual(summaryOf(first).unchecked, expected);
-  const resumed = await f.invoke('resume');
-  assert.equal(resumed.code, 2, resumed.stderr);
-  assert.equal(resumed.modelCalls, 0, 'the saved answer is reused, not checked again');
-  assert.deepEqual(summaryOf(resumed).unchecked, expected);
-});
-
-test('when every head check fails, the answer is returned and listed as unchecked with exit 2', async t => {
-  const f = await fixture(t, { files: { 'checker.md': headFile('checker') }, env: { FLUE_FIXTURE_HEADS: 'broken', FLUE_FIXTURE_RESPONSE: 'text' },
-    body: `return run.agent('Answer.', { key: 'a', tools: [], heads: ['checker.md'] });` });
-  const result = await f.invoke('run');
-  assert.equal(result.code, 2, result.stderr);
-  assert.equal(await load(join(f.dir, 'result.json')), 'answer 41');
-  assert.deepEqual(summaryOf(result).unchecked.map(({ key, answer }) => ({ key, answer })), [{ key: 'a', answer: 'answer 41' }]);
-  assert.ok((await journal(f)).some(row => row.type === 'head-check' && row.outcome === 'failed'), 'the failed check itself is journaled');
-});
