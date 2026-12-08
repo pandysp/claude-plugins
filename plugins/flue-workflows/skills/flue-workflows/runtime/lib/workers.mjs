@@ -73,10 +73,7 @@ export function workers({ config, provider, hook }) {
     // Review heads: refused until pi-hydra's Flue entry ships (see the render below). Recorded even when empty,
     // so switching heads on later changes no job identity.
     const heads = options.heads ?? [];
-    if (!Array.isArray(heads) || heads.some(path => typeof path !== 'string' || !path.trim()) || new Set(heads).size !== heads.length) {
-      throw new RunError('heads must be an array of unique nonempty head file paths.');
-    }
-    if (heads.length) throw new RunError('Review heads are not available on Flue 3 yet: they will come from pi-hydra\'s Flue entry. Remove the heads option.');
+    if (!Array.isArray(heads) || heads.length) throw new RunError('Review heads are not available on Flue 3 yet: they will come from pi-hydra\'s Flue entry. Remove the heads option.');
     const isolation = options.isolation ?? 'none';
     if (!['none', 'snapshot'].includes(isolation)) throw new RunError('isolation must be "none" or "snapshot".');
     return JSON.parse(json({ prompt, model, effort, sandbox, schema, isolation, cwd: options.cwd ?? config.cwd,
