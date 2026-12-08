@@ -1,8 +1,8 @@
 import { appendFileSync, openSync, closeSync, fsyncSync } from 'node:fs';
-import { stat, access, realpath, readFile } from 'node:fs/promises';
+import { stat, access, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { start, sqlite } from '@flue/runtime/node';
+import { start, jsonl } from '@flue/runtime/node';
 import { cleanupSessionResources } from '@earendil-works/pi-ai';
 import { primitives, concurrency, RunError, message, fatal } from './primitives.mjs';
 import { json, load, save, lease } from './files.mjs';
@@ -13,23 +13,16 @@ import { job } from './jobs.mjs';
 import { recordCommands, liveCommandGroups } from './commands.mjs';
 import { loader, hashProgram } from './program.mjs';
 
-const QUIET = new Set(['tool-start', 'tool-completed', 'result-written', 'command']);
+const QUIET = new Set(['command']);
 const cancelled = error => error?.name === 'AbortError';
 
+const exists = path => access(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
+
 async function optionalModule(root, code, name) {
-  try { await access(join(root, name)); }
-  catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
+  if (!(await exists(join(root, name)))) return undefined;
   const module = await code.load(name);
   if (module.default === undefined) throw new RunError(`${name} must export a default value.`);
   return module.default;
-}
-
-// `worker:type:call` keys of tool steps earlier attempts already journaled.
-async function journaledToolSteps(dir) {
-  let text;
-  try { text = await readFile(join(dir, 'events.jsonl'), 'utf8'); }
-  catch (error) { if (error.code === 'ENOENT') return new Set(); throw error; }
-  return new Set(text.split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(row => row.type.startsWith('tool-')).map(row => `${row.worker}:${row.type}:${row.call}`));
 }
 
 // Refuse to start when the saved run no longer matches what created it.
@@ -100,12 +93,11 @@ async function runProgram(run, { manifest, code, normalize }) {
 }
 
 // Stop every worker, Flue and the recorder; keep partial output of stopped snapshot workers.
-async function shutdown(run, { runtime, closeHeads, code, recorder }) {
+async function shutdown(run, { runtime, code, recorder }) {
   const { state, dir, attempt } = run;
   if (!run.signal.aborted) run.controller.abort(new DOMException('Run shutting down', 'AbortError'));
   await Promise.allSettled([...run.pending, ...run.aborts]);
   if (runtime) await attempt(() => runtime.stop());
-  if (closeHeads) await attempt(() => closeHeads());
   if (runtime) await attempt(() => cleanupSessionResources());
   // Nothing an attempt started may keep editing after its patches are collected; commands
   // whose shell already exited had their groups killed then (see recordCommands).
@@ -128,7 +120,7 @@ async function executeOwned({ dir, runtimeRoot }) {
   let journal, writing = Promise.resolve();
   const run = {
     dir, runtimeRoot, config, state, controller, signal: controller.signal, errors,
-    handles: new Map(), dispatched: new Set(), pending: new Set(), aborts: [], occurrences: new Map(), liveKeys: new Set(),
+    clients: new Map(), dispatched: new Set(), pending: new Set(), aborts: [], occurrences: new Map(), liveKeys: new Set(),
     // An error already recorded, directly or as the cause of a recorded wrapper, is not recorded again.
     known: error => errors.some(recorded => recorded === error || recorded?.cause === error),
     attempt: async fn => { try { return await fn(); } catch (error) { if (!run.known(error)) errors.push(error); } },
@@ -137,7 +129,6 @@ async function executeOwned({ dir, runtimeRoot }) {
       const row = { at: new Date().toISOString(), attempt: state.attempt, ...event };
       appendFileSync(journal, json(row) + '\n'); fsyncSync(journal);
       if (event.type === 'composition-failed') state.compositionErrors++;
-      if (event.type === 'tool-failed') state.toolErrors++;
       if (!QUIET.has(event.type)) console.error(json(row));
     },
     // The first fatal failure aborts the attempt; every distinct one is reported.
@@ -148,7 +139,7 @@ async function executeOwned({ dir, runtimeRoot }) {
     },
   };
   // One abort path: whoever aborts the controller also aborts every live worker.
-  run.signal.addEventListener('abort', () => { for (const handle of run.handles.values()) run.aborts.push(run.attempt(() => handle.abort())); });
+  run.signal.addEventListener('abort', () => { for (const client of run.clients.values()) run.aborts.push(run.attempt(() => client.abort())); });
   const resources = {};
   // SIGINT/SIGTERM stop this owner and keep in-flight work resumable; SIGUSR2, sent by
   // `cancel`, discards it. Stopping is a crash minus the leftover commands, all in one
@@ -170,9 +161,8 @@ async function executeOwned({ dir, runtimeRoot }) {
   let result;
   try {
     await preflight({ dir, manifest, state });
-    run.journaled = await journaledToolSteps(dir);
     const { provider, source } = await credentials(config);
-    Object.assign(state, { attempt: randomUUID(), status: 'running', owner: { pid: process.pid }, error: null, calls: 0, reused: 0, compositionErrors: 0, toolErrors: 0 });
+    Object.assign(state, { attempt: randomUUID(), status: 'running', owner: { pid: process.pid }, error: null, calls: 0, reused: 0, compositionErrors: 0 });
     await run.persist();
     journal = openSync(join(dir, 'events.jsonl'), 'a', 0o600);
     run.emit({ type: 'run-started', auth: source, model: config.model });
@@ -180,12 +170,14 @@ async function executeOwned({ dir, runtimeRoot }) {
     resources.recorder = recordCommands(pid => run.emit({ type: 'command', pid }),
       cause => run.fail(new RunError('Could not stop what a finished command left running', { cause })));
     const code = resources.code = await loader(manifest.program, runtimeRoot);
-    const tools = await optionalModule(manifest.program, code, 'tools.mjs');
+    if (await exists(join(manifest.program, 'tools.mjs'))) throw new RunError('tools.mjs was removed with Flue 3. Mount custom tools in worker.mjs with useTool(defineTool(...)) from @flue/runtime.');
     const hook = await optionalModule(manifest.program, code, 'worker.mjs');
-    const { Worker, normalize, provider: reviewed, close } = workers({ config, provider, program: manifest.program, tools, hook, emit: run.emit });
+    const { Worker, normalize } = workers({ config, provider, hook });
     run.Worker = Worker;
-    resources.closeHeads = close;
-    resources.runtime = await start({ agents: [Worker], db: sqlite(join(dir, 'flue.sqlite')), providers: [reviewed] });
+    // JSONL, not SQLite: Flue 3 keeps one storage per worker instance open for ten minutes after use, and
+    // SQLite holds ~4 file descriptors per instance (100 workers fail under macOS's default 256). JSONL
+    // storage opens files per write. fsync, so a host crash keeps what a process crash keeps.
+    resources.runtime = await start({ agents: [Worker], db: jsonl(join(dir, 'flue'), { fsync: true }), providers: [provider] });
     result = await runProgram(run, { manifest, code, normalize });
     await save(join(dir, 'result.json'), result);
   } catch (error) {

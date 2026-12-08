@@ -21,9 +21,9 @@ A ready-made research program for the flue-workflows skill. You stay in charge: 
 |---|---|---|
 | Scope | 1 | A few quick searches, then N search angles that cover the question and every user hint |
 | Search | N in parallel | Each angle searched with about 15 queries; findings with evidence |
-| Merge | 1, no tools | Duplicates merged, candidates ordered by strength of evidence |
+| Merge | 1, no file or shell tools | Duplicates merged, candidates ordered by strength of evidence |
 | Verify | up to `maxCandidates` in parallel | A skeptical worker opens the primary sources of each candidate |
-| Synthesize | 1, no tools | Ranked report with patterns, skepticism, coverage and open questions |
+| Synthesize | 1, no file or shell tools | Ranked report with patterns, skepticism, coverage and open questions |
 
 Defaults (8 angles, 14 candidates) mean about 25 workers. With Sonnet 5.5 at high effort such a run took about 90 minutes, and one of 9 search angles hit a 40-minute worker timeout; Opus may be slower.
 
@@ -61,7 +61,7 @@ node /abs/workflow-space/flue.mjs run /abs/path/to/this/skill/program/program.mj
 ```
 
 - **Credential:** `--auth pi` is an example; use the credential chosen during the flue-workflows setup.
-- **Model:** use a model the pinned runtime accepts; `flue.mjs doctor --model …` checks it. `anthropic/claude-opus-5-5` at `--effort high` is the default because the pinned Flue runtime does not list Sonnet 5.5 yet.
+- **Model:** use a model the pinned runtime accepts; `flue.mjs doctor --model …` checks it. `anthropic/claude-opus-5-5` at `--effort high` is the default. The runtime now also lists Sonnet 5.5; switching is a separate evaluation, not part of the Flue 3 move.
 - **Waiting:** use the waiting recipe in the flue-workflows skill rather than fixed sleeps.
 - **Partial failures:** a failed search angle, check or synthesis is listed in `coverage.failed`, `status` is `partial` and the run exits with code 2.
 - **Fatal failures:** if scoping or merging fails, or the search angles return no findings at all, the run exits with code 1 and writes no `result.json`. Read `flue.mjs inspect <id>` and `runs/<id>/events.jsonl` to see why.

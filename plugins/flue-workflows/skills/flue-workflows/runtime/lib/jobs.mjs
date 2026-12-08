@@ -1,11 +1,12 @@
+// Flue 3 jobs: rewritten by pi session b48f52aa-4649-4269-8a38-3735e216332b, 2026-12-08.
 import { mkdir, stat, realpath, rm } from 'node:fs/promises';
 import { resolve, join, sep } from 'node:path';
-import { init, AgentRunError } from '@flue/runtime';
-import { RunError, message } from './primitives.mjs';
+import { init } from '@flue/runtime';
+import { conversationMessages } from '@flue/sdk';
+import { RunError } from './primitives.mjs';
 import { hash, json } from './files.mjs';
 import { snapshot, collect } from './workspace.mjs';
-import { validator } from './workers.mjs';
-import { HYDRA_METADATA_KEY } from '@pandysp/flue-hydra';
+import { SUBMIT } from './workers.mjs';
 
 // A job's id: its explicit key, or its inputs plus how often the same inputs
 // were already requested in this program invocation.
@@ -15,39 +16,6 @@ export function jobId(namespace, descriptor, key, occurrences) {
   const occurrence = occurrences.get(occurrenceKey) ?? 0;
   occurrences.set(occurrenceKey, occurrence + 1);
   return { identity, id: 'worker-' + hash(key === undefined ? `${occurrenceKey}:${occurrence}` : `${namespace}:key:${key}`) };
-}
-
-// Tool lifecycle as Flue recorded it, so failures before execute() (argument
-// validation) count like failures inside it. Reading a submission again replays
-// its stream, so each step is journaled once across attempts (`journaled` holds
-// `worker:type:call` keys already in the journal).
-export function toolEvents(emit, worker, journaled) {
-  const names = new Map();
-  const report = (type, call, tool, extra) => {
-    const key = `${worker}:${type}:${call}`;
-    if (journaled.has(key)) return;
-    journaled.add(key);
-    emit({ type, worker, tool, call, ...extra });
-  };
-  return chunk => {
-    if (chunk.type === 'tool-input') {
-      names.set(chunk.toolCallId, chunk.toolName);
-      report('tool-start', chunk.toolCallId, chunk.toolName);
-    } else if (chunk.type === 'tool-output') {
-      report('tool-completed', chunk.toolCallId, names.get(chunk.toolCallId));
-    } else if (chunk.type === 'tool-output-error') {
-      report('tool-failed', chunk.toolCallId, names.get(chunk.toolCallId), { message: chunk.errorText });
-    } else if (chunk.type === 'conversation-reset') {
-      // A batch Flue folded into a snapshot carries its tool calls only as message parts.
-      for (const part of chunk.snapshot.messages.flatMap(message => message.parts)) {
-        if (part.type !== 'dynamic-tool') continue;
-        names.set(part.toolCallId, part.toolName);
-        report('tool-start', part.toolCallId, part.toolName);
-        if (part.state === 'output-available') report('tool-completed', part.toolCallId, part.toolName);
-        if (part.state === 'output-error') report('tool-failed', part.toolCallId, part.toolName, { message: part.errorText });
-      }
-    }
-  };
 }
 
 async function workingDirectory(run, cwd) {
@@ -76,32 +44,34 @@ function claim(run, { namespace, descriptor, key }) {
   return { job, reused: false };
 }
 
-function resultOf(descriptor, reply, submissionId) {
-  if (descriptor.schema === null) {
-    // Workers with heads: the final step's text, since a corrected reply's text also holds the earlier
-    // answers. Without Hydra's metadata (see job) the reply text is all there is.
-    const final = descriptor.heads?.length ? reply.metadata?.[HYDRA_METADATA_KEY]?.final : undefined;
-    return typeof final === 'string' ? final : reply.text;
+// A structured worker's validated object: its final step must be exactly one successful submit_result call.
+// Earlier rejected calls are fine; text after it, or another tool beside it, is not a result. The object is read
+// from the conversation, which the read just settled, through Flue's public message projection.
+function submitted(view) {
+  const last = conversationMessages(view).filter(message => message.type === 'assistant' && !message.streaming).at(-1);
+  const [call, ...others] = last?.tools ?? [];
+  if (call?.name !== SUBMIT || others.length || !call.result || call.result.isError) {
+    throw new WorkerFailure(`Worker finished without a final step consisting of one successful ${SUBMIT} call.`);
   }
-  // submit_result already validated the value; a native hook could also write `result`, so check again.
-  const values = reply.data.result;
-  if (!Array.isArray(values) || values.length !== 1 || !validator(descriptor.schema)(values[0])) {
-    throw new AgentRunError({ outcome: 'failed', submissionId, cause: new RunError('Worker finished without calling submit_result with a valid result.') });
-  }
-  return values[0];
+  return call.args;
+}
+
+class WorkerFailure extends Error {
+  constructor(text, status = 'failed') { super(text); this.status = status; }
 }
 
 // Runs one worker call to a result, `null` for a failed/aborted worker, or a thrown fatal error
 // (including the run's abort reason once the run is cancelled or failing).
-// `run` holds the attempt's shared state: { dir, runtimeRoot, config, state, Worker, persist, emit, signal, handles, dispatched, occurrences, journaled }.
+// `run` holds the attempt's shared state: { dir, runtimeRoot, config, state, Worker, persist, emit, signal, clients, aborts, attempt, dispatched, occurrences }.
 export async function job(run, { namespace, descriptor, key }) {
   descriptor.cwd = await workingDirectory(run, descriptor.cwd);
   const { job, reused } = claim(run, { namespace, descriptor, key });
   if (reused) return job.status === 'completed' ? structuredClone(job.result) : null;
   const { id } = job;
   const { label, phase } = descriptor;
-  const handle = init(run.Worker, { id });
-  run.handles.set(id, handle);
+  const client = init(run.Worker, { id });
+  run.clients.set(id, client);
+  let timer;
   try {
     if (descriptor.isolation === 'snapshot' && !job.workspace) {
       const cwd = join(run.dir, 'workspaces', id);
@@ -109,33 +79,43 @@ export async function job(run, { namespace, descriptor, key }) {
       await rm(cwd, { recursive: true, force: true });
       job.workspace = { cwd, commit: await snapshot(descriptor.cwd, cwd) };
     }
+    // One --timeout budget from the worker's first start, across interruptions and resumes.
+    job.deadline ??= Date.now() + run.config.timeoutMs;
     await run.persist();
     run.signal.throwIfAborted();
     const task = { ...descriptor, cwd: job.workspace?.cwd ?? descriptor.cwd };
     run.dispatched.add(id);
-    const receipt = await handle.dispatch({ message: task.prompt, initialData: structuredClone(task), idempotencyKey: 'workflow-job-v1' });
-    if (run.signal.aborted) await handle.abort();
-    run.emit({ type: 'worker-started', id, label, phase, workspace: task.cwd, submissionId: receipt.submissionId, deduplicated: receipt.deduplicated === true });
-    const reply = await handle.read(receipt, { onEvent: toolEvents(run.emit, id, run.journaled) });
-    // A worker with heads whose answer the heads did not check and let stand: no Hydra report at
-    // all (the process stopped during the response or a check) or `reviewed: false` (every check
-    // failed). The answer is kept and the run's summary lists the worker, so the caller can check it.
-    if (descriptor.heads?.length) job.unchecked = reply.metadata?.[HYDRA_METADATA_KEY]?.reviewed !== true;
-    job.result = JSON.parse(json(resultOf(descriptor, reply, receipt.submissionId)));
+    // One message per worker instance: a repeated dispatch (resume) returns the original submission.
+    const receipt = await client.dispatch({ message: task.prompt, initialData: structuredClone(task), requestId: 'workflow-job' });
+    if (run.signal.aborted) await client.abort();
+    run.emit({ type: 'worker-started', id, label, phase, workspace: task.cwd, submissionId: receipt.submissionId });
+    // Past the deadline the running work is aborted; a reply that already settled still counts.
+    let expired = false;
+    timer = setTimeout(() => { expired = true; run.aborts.push(run.attempt(() => client.abort())); }, Math.max(0, job.deadline - Date.now()));
+    const reply = await client.read(receipt);
+    if (reply.status !== 'done') {
+      if (run.signal.aborted) throw new WorkerFailure(`Worker ${reply.reason}`, 'aborted');
+      if (expired) throw new WorkerFailure(`Worker exceeded its ${run.config.timeoutMs / 1000} s timeout.`);
+      throw new WorkerFailure(`Worker ${reply.reason}${reply.detail ? `: ${reply.detail}` : ''}`);
+    }
+    job.result = JSON.parse(json(descriptor.schema === null ? reply.text : submitted(await client.view())));
     if (job.workspace) job.artifact = await collect(job.workspace.cwd, job.workspace.commit, join(run.dir, `${id}.patch`));
     job.status = 'completed';
     await run.persist();
     run.emit({ type: 'worker-completed', id });
     return structuredClone(job.result);
   } catch (error) {
-    if (!(error instanceof AgentRunError)) throw error;
-    job.status = error.outcome;
-    job.error = message(error);
+    if (!(error instanceof WorkerFailure)) throw error;
+    job.status = error.status;
+    job.error = error.message;
     await run.persist();
-    run.emit({ type: 'worker-failed', id, outcome: error.outcome, message: job.error });
+    run.emit({ type: 'worker-failed', id, outcome: error.status, message: job.error });
     // Aborted because the run is cancelled or failing: reject, so the program stops
     // instead of reading the empty worker as an ordinary failure.
     if (run.signal.aborted) throw run.signal.reason;
     return null;
-  } finally { run.handles.delete(id); }
+  } finally {
+    clearTimeout(timer);
+    run.clients.delete(id);
+  }
 }

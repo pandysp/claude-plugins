@@ -154,14 +154,13 @@ export default async function (run, args) {
   if (!Number.isInteger(angleCount) || angleCount < 1 || angleCount > 12) throw new Error('args.angles must be an integer from 1 to 12');
   if (!Number.isInteger(maxCandidates) || maxCandidates < 1) throw new Error('args.maxCandidates must be a positive integer');
   const instructions = toolkit(searchTools, xSearch);
-  const tools = ['read', 'bash'];
   const context = `## Research question\n${question}\n\n## User hints\n${hints.map(h => `- ${h}`).join('\n') || '- none'}`;
 
   run.phase('Scope');
   const scope = await run.agent(`${context}
 
 Plan the search. First run a few quick searches${xSearch ? ' (web and X)' : ''} to learn the vocabulary, the key people and sources, and where the discussion happens. Then return ${angleCount} complementary search angles that together cover the question, including every user hint. Each brief names concrete sources, accounts or query strings. Stop after about 8 queries.`, {
-    key: 'scope', label: 'scope', tools, instructions, schema: SCOPE_SCHEMA,
+    key: 'scope', label: 'scope', instructions, schema: SCOPE_SCHEMA,
   });
   if (!scope) throw new Error('Scope worker failed; nothing to search.');
   run.log(`Angles: ${scope.angles.map(a => a.label).join(' | ')}`);
@@ -173,7 +172,7 @@ Plan the search. First run a few quick searches${xSearch ? ' (web and X)' : ''} 
 ${angle.brief}
 
 Search this angle: run distinct queries${xSearch ? ' across the web and X' : ''}, follow promising threads and open the primary sources. Report concrete findings that answer the question, each with evidence. Prefer primary evidence (data, code, demos, first-hand reports) over opinion. Stop after about 15 queries and return what you have; a partial answer is better than running out of time.`, {
-    key: `search:${i}`, label: angle.label, tools, instructions, schema: SEARCH_SCHEMA,
+    key: `search:${i}`, label: angle.label, instructions, schema: SEARCH_SCHEMA,
   })));
   const searched = scope.angles.map((a, i) => ({ angle: a.label, ok: searches[i] !== null, coverageNote: searches[i]?.coverageNote ?? null, leads: searches[i]?.leads ?? [], xSearchesWithResults: searches[i]?.xSearchesWithResults ?? 0 }));
   const findings = searches.flatMap((s, i) => (s?.findings ?? []).map(f => ({ ...f, angle: scope.angles[i].label })));
@@ -186,7 +185,7 @@ Search this angle: run distinct queries${xSearch ? ' across the web and X' : ''}
 Below are raw findings from parallel searchers (JSON). Merge duplicates (the same thing described differently) and keep every distinct finding. Order the candidates by how well the evidence supports them as an answer to the question, strongest first. Keep all source URLs of merged findings. Do not search; work only from this input.
 
 ${JSON.stringify(findings)}`, {
-    key: 'merge', label: 'merge', tools: [], schema: MERGE_SCHEMA,
+    key: 'merge', label: 'merge', sandbox: false, schema: MERGE_SCHEMA,
   });
   if (!merged) throw new Error('Merge worker failed.');
   const toVerify = merged.candidates.slice(0, maxCandidates);
@@ -203,7 +202,7 @@ Sources found so far:
 ${c.sourceUrls.map(u => `- ${u}`).join('\n')}
 
 Act as a skeptical verifier. Open the primary sources. Check what they actually show, whether numbers are measured or only asserted and by whom, and look for independent replication, adoption and criticism. Then rate how strongly the evidence supports this as an answer to the question. Stop after about 10 queries and return what you have.`, {
-    key: `verify:${i}`, label: c.name, tools, instructions, schema: VERIFY_SCHEMA,
+    key: `verify:${i}`, label: c.name, instructions, schema: VERIFY_SCHEMA,
   })));
   const results = toVerify.map((c, i) => verified[i] ?? { name: c.name, verdict: 'verification-failed' });
 
@@ -229,7 +228,7 @@ ${JSON.stringify(results)}
 
 ## Coverage
 ${JSON.stringify(coverage)}`, {
-    key: 'synthesize', label: 'synthesize', tools: [], schema: REPORT_SCHEMA,
+    key: 'synthesize', label: 'synthesize', sandbox: false, schema: REPORT_SCHEMA,
   });
   if (!report) failed.push('synthesize');
 
