@@ -40,6 +40,8 @@ Before a number or a clause reaches the user, check it in the original: the cont
 
 One table: rows are the clauses that matter, columns are the new contract and each precedent, plus a verdict per row against what the user signed: 🟢 better, 🟡 within what they signed, 🔴 stricter than anything they signed. Add a plain line of what each 🔴 means in practice. The user may not be a lawyer, so the verdict is the point of the table.
 
+Compare by effect, not by topic: 🟡 needs a signed clause that leaves the user just as well off in the same situation; a clause on the same subject with a different effect does not count. Every sentence that gives the user a duty, a risk or a cost gets a row; if no signed contract has anything like it, it is 🔴 and new, not left out.
+
 Clauses that usually matter in service contracts: scope and type of service, pay (including whether short calls and mails are paid), start date and anything that applies backwards, confidentiality and its exceptions, penalties, rights to work results and the user's own know-how, use of tools (including AI tools), liability and its caps, indemnities, insurance, duties beyond the work ordered, non-compete, termination, and which side's liability is limited.
 
 ## 5. One decision at a time
