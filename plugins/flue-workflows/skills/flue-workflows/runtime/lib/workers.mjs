@@ -7,7 +7,7 @@ import addFormats from 'ajv-formats';
 import { RunError } from './primitives.mjs';
 import { json } from './files.mjs';
 
-const fields = new Set(['key', 'label', 'phase', 'schema', 'model', 'effort', 'sandbox', 'cwd', 'isolation', 'instructions', 'data']);
+const fields = new Set(['key', 'label', 'phase', 'schema', 'model', 'effort', 'sandbox', 'cwd', 'isolation', 'instructions', 'data', 'heads']);
 const efforts = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 const ajv = new Ajv({ strictSchema: true, strictTypes: false, allErrors: true });
 addFormats(ajv);
@@ -54,7 +54,6 @@ export function workers({ config, provider, hook }) {
   function normalize(prompt, options) {
     if (typeof prompt !== 'string' || !prompt.trim()) throw new RunError('agent() needs a nonempty prompt string.');
     if (!options || typeof options !== 'object' || Array.isArray(options)) throw new RunError('agent() options must be an object.');
-    if ('heads' in options) throw new RunError('Review heads are not available on Flue 3 yet: they will come from pi-hydra\'s Flue entry. Remove the heads option.');
     if ('tools' in options) throw new RunError('The tools option was removed with Flue 3. Use sandbox: false for a worker without file and shell tools; mount custom tools in worker.mjs.');
     for (const name of Object.keys(options)) if (!fields.has(name)) throw new RunError(`Unknown agent() option ${name}. Supported: ${[...fields].join(', ')}.`);
     for (const key of ['key', 'label', 'phase', 'model', 'effort', 'cwd', 'instructions']) {
@@ -71,10 +70,17 @@ export function workers({ config, provider, hook }) {
     if (typeof sandbox !== 'boolean') throw new RunError('sandbox must be true or false.');
     const schema = options.schema ?? null;
     if (schema !== null) validator(schema);
+    // Review heads: refused until pi-hydra's Flue entry ships (see the render below). Recorded even when empty,
+    // so switching heads on later changes no job identity.
+    const heads = options.heads ?? [];
+    if (!Array.isArray(heads) || heads.some(path => typeof path !== 'string' || !path.trim()) || new Set(heads).size !== heads.length) {
+      throw new RunError('heads must be an array of unique nonempty head file paths.');
+    }
+    if (heads.length) throw new RunError('Review heads are not available on Flue 3 yet: they will come from pi-hydra\'s Flue entry. Remove the heads option.');
     const isolation = options.isolation ?? 'none';
     if (!['none', 'snapshot'].includes(isolation)) throw new RunError('isolation must be "none" or "snapshot".');
     return JSON.parse(json({ prompt, model, effort, sandbox, schema, isolation, cwd: options.cwd ?? config.cwd,
-      label: options.label ?? '', phase: options.phase ?? '', instructions: options.instructions ?? '', data: options.data ?? null }));
+      label: options.label ?? '', phase: options.phase ?? '', instructions: options.instructions ?? '', data: options.data ?? null, heads }));
   }
 
   function Worker({ id }) {
@@ -82,6 +88,9 @@ export function workers({ config, provider, hook }) {
     if (!task) throw new RunError(`Missing recorded task for ${id}.`);
     useModel(task.model, { thinkingLevel: task.effort });
     if (task.sandbox) useSandbox(() => local({ cwd: task.cwd }), [task.cwd]);
+    // Review heads plug in here: `if (task.heads.length) useHydra(task.heads)` from 'pi-hydra/flue'
+    // (pandysp/pi-hydra#78; Anthropic models only), with the paths resolved against the pinned program and
+    // checked in normalize() by its checkHeads()/supportsApi(). Its readReviews() then marks unreviewed answers.
     if (task.schema !== null) {
       useTool(defineTool({
         name: SUBMIT,

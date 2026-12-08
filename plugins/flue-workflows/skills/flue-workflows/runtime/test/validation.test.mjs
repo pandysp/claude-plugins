@@ -15,6 +15,8 @@ test('bad options/model/tool/schema fail locally rather than falling back', () =
   assert.throws(() => normalize('hello', { tools: ['read'] }), /tools option was removed.*sandbox: false.*worker\.mjs/);
   assert.throws(() => normalize('hello', { sandbox: 'no' }), /sandbox must be true or false/);
   assert.throws(() => normalize('hello', { heads: ['navigator.md'] }), /Review heads are not available on Flue 3 yet/);
+  assert.throws(() => normalize('hello', { heads: 'navigator.md' }), /heads must be an array/);
+  assert.deepEqual(normalize('hello', { heads: [] }).heads, [], 'heads are recorded (empty) so enabling them later keeps job identities');
   assert.throws(() => normalize('hello', { schema: { type: 'object', propreties: {} } }), error => {
     assert.match(message(error), /Invalid result schema:.*unknown keyword/);
     assert.equal(message(error).match(/propreties/g)?.length, 1, 'the cause is printed once');
