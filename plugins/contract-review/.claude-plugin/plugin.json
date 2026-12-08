@@ -1,7 +1,7 @@
 {
   "name": "contract-review",
   "description": "Review a contract against the ones you already signed, decide one point at a time, get a blind second opinion, and send back the other side's own Word file with tracked changes.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Andreas Spannagel"
   },
