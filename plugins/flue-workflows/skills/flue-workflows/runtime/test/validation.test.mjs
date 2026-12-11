@@ -1,6 +1,10 @@
 // Updated for Flue 3 by pi session b48f52aa-4649-4269-8a38-3735e216332b, 2026-12-08.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
 import { openaiCodexProvider } from '@earendil-works/pi-ai/providers/openai-codex';
 import { workers, validator } from '../lib/workers.mjs';
 import { json } from '../lib/files.mjs';
@@ -14,8 +18,7 @@ test('bad options/model/tool/schema fail locally rather than falling back', () =
   assert.throws(() => normalize('hello', { model: 'anthropic/anything' }), /not available under the selected/);
   assert.throws(() => normalize('hello', { tools: ['read'] }), /tools option was removed.*sandbox: false.*worker\.mjs/);
   assert.throws(() => normalize('hello', { sandbox: 'no' }), /sandbox must be true or false/);
-  assert.throws(() => normalize('hello', { heads: ['navigator.md'] }), /Review heads are not available on Flue 3 yet/);
-  assert.deepEqual(normalize('hello', { heads: [] }).heads, [], 'heads are recorded (empty) so enabling them later keeps job identities');
+  assert.deepEqual(normalize('hello', { heads: [] }).heads, [], 'heads are recorded, also when empty, so job identities stay stable');
   assert.throws(() => normalize('hello', { schema: { type: 'object', propreties: {} } }), error => {
     assert.match(message(error), /Invalid result schema:.*unknown keyword/);
     assert.equal(message(error).match(/propreties/g)?.length, 1, 'the cause is printed once');
@@ -79,4 +82,20 @@ test('a --timeout beyond what a Node timer can hold is refused, the largest one 
   const args = timeout => ['doctor', '--model', 'openai-codex/gpt-6.2-sol', '--auth', 'env:FLUE_TIMEOUT_TEST_KEY_UNSET', '--timeout', String(timeout)];
   await assert.rejects(main('/tmp', args(2_147_484)), /timeout must be at most 2147483 seconds/);
   await assert.rejects(main('/tmp', args(2_147_483)), error => !/timeout must be at most/.test(error.message));
+});
+
+// Review heads (pi-hydra/flue), added by pi session da09a258, 2026-12-11.
+test('review heads: Anthropic models only, valid judge head files beside the program, recorded as given', async t => {
+  const program = await mkdtemp(join(tmpdir(), 'flue-heads-'));
+  t.after(() => rm(program, { recursive: true }));
+  await writeFile(join(program, 'judge.md'), '---\nname: judge\ndescription: Checks the answer.\ntools: []\n---\nCheck the answer.\n');
+  await writeFile(join(program, 'actor.md'), '---\nname: actor\ndescription: Acts.\n---\nFix things.\n');
+  const anthropic = workers({ config: { ...config, model: 'anthropic/claude-opus-5-5' }, provider: anthropicProvider(), program });
+  assert.deepEqual(anthropic.normalize('hello', { heads: ['judge.md'] }).heads, ['judge.md'], 'paths stay relative: resolved against the pinned program');
+  assert.throws(() => anthropic.normalize('hello', { heads: ['judge.md', 'judge.md'] }), /unique nonempty head file paths/);
+  assert.throws(() => anthropic.normalize('hello', { heads: 'judge.md' }), /array of unique/);
+  assert.throws(() => anthropic.normalize('hello', { heads: ['missing.md'] }), /Invalid heads:.*missing\.md/);
+  assert.throws(() => anthropic.normalize('hello', { heads: ['actor.md'] }), /Invalid heads:.*uses tools/);
+  const codex = workers({ config, provider: openaiCodexProvider(), program });
+  assert.throws(() => codex.normalize('hello', { heads: ['judge.md'] }), /heads need a model on the Anthropic API; openai-codex\/gpt-6\.2-sol uses openai-codex-responses/);
 });

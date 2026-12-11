@@ -246,11 +246,13 @@ test('a program with a Flue 2 tools.mjs is refused with a migration hint', async
   assert.equal(result.modelCalls, 0);
 });
 
-test('review heads are refused before the worker is admitted', async t => {
-  const f = await fixture(t, { body: `return ${call('answer', ", heads: ['checker.md']")};` });
+test('review heads on a model outside the Anthropic API are refused before the worker is admitted', async t => {
+  const checker = '---\nname: checker\ndescription: Checks.\ntools: []\n---\nCheck.\n';
+  const f = await fixture(t, { body: `return ${call('answer', ", heads: ['checker.md']")};`, files: { 'checker.md': checker } });
   const result = await f.invoke('run');
   assert.equal(result.code, 1, result.stderr);
-  assert.match(result.state.error, /Review heads are not available on Flue 3 yet/);
+  assert.match(result.state.error, /heads need a model on the Anthropic API; openai\/flue-fixture uses flue-fixture/);
+  assert.equal(result.modelCalls, 0);
   assert.deepEqual(result.state.jobs, {});
 });
 

@@ -132,12 +132,18 @@ records a failure. `parallel` and `pipeline` return `null` for such failed items
 configuration, safety-limit and cancellation errors stop the run instead.
 Never filter nulls and then call the work complete.
 
-## Review heads (not available yet)
+## Review heads (optional, only with the user's agreement)
 
-Review heads (pi-hydra head files that check a worker's answer before it is
-returned) are not available on Flue 3 yet; they will come from pi-hydra's Flue
-entry. A `heads` option is refused. Until then, check important answers yourself
-or with a separate verifier worker.
+A worker can have review heads: pi-hydra head files that check its answer before it
+is returned, so the worker corrects itself in the same run. They add time and
+requests, so **suggest** them where a second look pays off (for example arithmetic,
+security-sensitive edits or claims that need evidence) and add them only if the user
+agrees. Do not add heads by default. pi-hydra's
+[navigator](https://github.com/pandysp/pi-hydra/blob/main/heads/navigator.md) and
+[simplifier](https://github.com/pandysp/pi-hydra/blob/main/heads/simplifier.md) heads
+are examples to copy beside the program or adapt (set `tools: []`). Anthropic models
+only, judge heads only, advisory rather than a gate. See
+[Review heads](references/api.md#review-heads).
 
 ## Coding workers and delivery
 
@@ -178,7 +184,11 @@ owner finishes, fails or is cancelled. Read its
 `result` file and retained artifacts. `execution: finished` means JavaScript
 returned, not that every requested input was covered. Worker/composition errors
 produce exit 2 even if the program returns a useful partial result; fatal errors
-or cancellation produce exit 1.
+or cancellation produce exit 1. Exit 2 also means answers of workers with review
+heads went unchecked: the summary's `unchecked` list gives each one's task, head
+files and answer. Check those answers yourself against the head files, or rerun
+those workers under new keys; the list and exit 2 stay as the record of the
+original run.
 
 Start `run` and `resume` in the background (the host's background task, or
 `tmux`): a foreground command can be stopped by the host's tool timeout long
