@@ -116,3 +116,14 @@ suite, not these trials.
   worker with the same head and a worker without heads completed too.
 - A run hard-killed while pending under 0.4.1 finished after `setup.mjs`
   installed 0.5.0 beside it: `resume` used the run's own 0.4.1 runtime.
+
+2026-12-11, macOS, Node 26.14, Flue 3.0.0-beta.4 and pi-hydra 0.2.1, with
+`anthropic/claude-opus-5-5` via `--auth pi`, from a fresh `setup.mjs` install
+(pi session da09a258):
+
+- Review heads: the same `multiply` worker submitted 127128556 (the tool's
+  wrong result); the `arithmetic` head reported it (round 0), the worker
+  submitted 127128547, and the head found nothing (round 1).
+- A run hard-killed while pending under 0.5.0 finished after `setup.mjs`
+  installed 0.5.1 beside it: `resume` used the run's own 0.5.0 runtime
+  (Flue 3.0.0-beta.3, pi-hydra 0.2.0).
