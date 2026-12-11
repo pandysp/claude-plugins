@@ -50,6 +50,26 @@ function claim(run, { namespace, descriptor, key }) {
 // from the conversation, which the read just settled, through Flue's public message projection.
 const finalAnswer = view => conversationMessages(view).filter(message => message.type === 'assistant' && !message.streaming).at(-1);
 
+// The whole conversation as a view. view() holds only a window over the newest entries (50 to 100), and a worker with
+// heads can have submitted, and been reviewed, before it: the older entries are paged in (review-pr93, pi da09a258,
+// 2026-12-11).
+export async function wholeView(client) {
+  const view = await client.view();
+  if (view.before === undefined) return view;
+  // A continued scan's cursor does not keep maxEntryId, so the paging stops at the window itself.
+  const older = [];
+  let page = await client.entries({ maxEntryId: view.before, order: 'ascending', limit: 200 });
+  for (;;) {
+    const items = page.items.filter(entry => entry.id <= view.before);
+    older.push(...items);
+    if (!page.next || items.length < page.items.length) break;
+    page = await client.entries({ cursor: page.next, limit: 200 });
+  }
+  if (older.at(-1)?.id !== view.before) throw new Error(`Could not page in the entries before the view (up to ${view.before}).`);
+  const { before: _before, ...rest } = view;
+  return { ...rest, entries: [...older, ...view.entries] };
+}
+
 function submitted(view, reviewed) {
   if (reviewed) {
     // With heads the worker ends on text after its submission (see workers.mjs): the last successful submission
@@ -112,7 +132,7 @@ export async function job(run, { namespace, descriptor, key }) {
     }
     // A `length` stop can settle as done with no text (withastro/flue#963): that is no answer, not an empty one.
     if (descriptor.schema === null && !reply.text?.trim()) throw new WorkerFailure('Worker finished without a text answer.');
-    const view = descriptor.schema === null && !descriptor.heads.length ? null : await client.view();
+    const view = descriptor.heads.length ? await wholeView(client) : descriptor.schema === null ? null : await client.view();
     job.result = JSON.parse(json(descriptor.schema === null ? reply.text : submitted(view, descriptor.heads.length > 0)));
     // Every head check becomes a head-check event. The final answer counts as checked only if a review of it has
     // a head that ran; otherwise (every check failed, or none ran) the run lists it as unchecked and exits 2.
