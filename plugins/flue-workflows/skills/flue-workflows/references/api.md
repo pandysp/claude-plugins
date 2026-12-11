@@ -58,13 +58,14 @@ failure stops the run even if the program catches it or never awaits the call.
 | `isolation` | `none` | `none` edits directly; `snapshot` creates an independent Git copy |
 | `instructions` | Empty | Additional worker instructions; not inherited host instructions |
 | `data` | `null` | JSON configuration available to the `worker.mjs` hook as `task.data` |
+| `heads` | `[]` | Paths of review heads that check this worker's answer before it is returned ([Review heads](#review-heads)); relative paths resolve against the program's directory |
 
 Inputs are copied when `run.agent()` is called, before waiting for a worker
 slot. Later changes to `data` or `schema` do not change queued work.
 
 Unknown options, unknown models and invalid schemas are refused. The Flue 2
-options `tools` and `heads` are refused with a hint (see
-[Custom tools](#custom-tools-and-native-hooks) and [Review heads](#review-heads)). The
+option `tools` is refused with a hint (see
+[Custom tools](#custom-tools-and-native-hooks)). The
 schema validator uses Ajv's default JSON Schema dialect (draft-07), with formats
 and strict keyword checking. This is not a generic proof that a schema is
 satisfiable; providers may also impose their own tool-schema constraints.
@@ -97,8 +98,44 @@ facts or complete coverage.
 
 ### Review heads
 
-Not available on Flue 3 yet: a `heads` option is refused. Review heads will come
-back through pi-hydra's Flue entry.
+Heads are optional; when to suggest them is in [SKILL.md](../SKILL.md#review-heads-optional-only-with-the-users-agreement).
+A head is a pi-hydra head file: a Markdown file with a name, a description,
+`tools: []` and instructions. When the worker yields an answer, each head checks
+it from the worker's cached request and reports findings. Findings go back to the
+worker as a user message, so it corrects itself before the answer is returned
+([pi-hydra/flue](https://github.com/pandysp/pi-hydra#pi-durable-and-flue-3-agents)
+does the checking).
+
+```js
+const review = await run.agent('Fix the date parser; cite the test you ran.', {
+  key: 'parser', heads: ['heads/navigator.md'], // agreed with the user
+});
+```
+
+- Put head files beside the program: relative paths resolve against the program's
+  directory, which every run pins, so resumed runs use the same heads.
+- Heads need a model on the Anthropic API (`anthropic/…`) and must not use tools.
+  Other models, missing or invalid head files and duplicate paths are refused when
+  `run.agent()` is called. Codex is refused because its heads caught too few wrong
+  answers in pi-hydra's measurements.
+- A text worker returns the final answer the heads left standing.
+- A structured worker with heads ends differently: `submit_result` does not end
+  its run, because heads only check an answer the model yields. The worker
+  submits, then ends on a short text; the heads see the submission and that text.
+  After a finding it submits again, and the last successful submission (made on
+  its own, not beside other tools) is returned. This costs one extra short model
+  turn per answer.
+- Every check is a `head-check` event in the journal and the progress output,
+  with the worker, head, round, the answer's entry id, outcome, findings and any
+  error. After 3 rounds of findings, remaining findings are marked
+  `unresolved: true` and the worker finishes; `outcome: "failed"` marks a check
+  that could not run.
+- When no head checked a worker's final answer (every check failed, or none ran),
+  the worker still returns its answer, and the inspection summary lists it under
+  `unchecked`: its `id`, `key`, `label`, `prompt`, the absolute paths of its
+  `heads` and its `answer`. The run then exits 2. Check the listed answers
+  yourself against those head files, or rerun the worker under a new key. Heads
+  are advisory, not a gate.
 
 ### Identity and retries
 
@@ -382,7 +419,7 @@ Do not put keys in arguments, programs, `args`, reports, tool results or logs.
 | Exit | Meaning |
 |---|---|
 | `0` | Command succeeded; `run`/`resume` had no counted worker/composition failures. Inspect the **domain result** separately |
-| `2` | Counted terminal worker/composition failures; possibly with a useful result file |
+| `2` | Counted terminal worker/composition failures, or answers whose review heads did not check them (summary `unchecked`); possibly with a useful result file |
 | `1` | Fatal failure or refusal; a cancelled or interrupted `run`/`resume` also exits `1` |
 
 A successful `cancel` command exits `0` to confirm shutdown, not task success;

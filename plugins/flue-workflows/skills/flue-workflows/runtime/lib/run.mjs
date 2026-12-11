@@ -172,7 +172,7 @@ async function executeOwned({ dir, runtimeRoot }) {
     const code = resources.code = await loader(manifest.program, runtimeRoot);
     if (await exists(join(manifest.program, 'tools.mjs'))) throw new RunError('tools.mjs was removed with Flue 3. Mount custom tools in worker.mjs with useTool(defineTool(...)) from @flue/runtime.');
     const hook = await optionalModule(manifest.program, code, 'worker.mjs');
-    const { Worker, normalize } = workers({ config, provider, hook });
+    const { Worker, normalize } = workers({ config, provider, program: manifest.program, hook });
     run.Worker = Worker;
     // JSONL, not SQLite: Flue 3 keeps one storage per worker instance open for ten minutes after use, and
     // SQLite holds ~4 file descriptors per instance (100 workers fail under macOS's default 256). JSONL

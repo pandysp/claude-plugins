@@ -3,6 +3,7 @@ import { mkdir, stat, realpath, rm } from 'node:fs/promises';
 import { resolve, join, sep } from 'node:path';
 import { init } from '@flue/runtime';
 import { conversationMessages } from '@flue/sdk';
+import { readReviews } from 'pi-hydra/flue';
 import { RunError } from './primitives.mjs';
 import { hash, json } from './files.mjs';
 import { snapshot, collect } from './workspace.mjs';
@@ -47,9 +48,39 @@ function claim(run, { namespace, descriptor, key }) {
 // A structured worker's validated object: its final step must be exactly one successful submit_result call.
 // Earlier rejected calls are fine; text after it, or another tool beside it, is not a result. The object is read
 // from the conversation, which the read just settled, through Flue's public message projection.
-function submitted(view) {
-  const last = conversationMessages(view).filter(message => message.type === 'assistant' && !message.streaming).at(-1);
-  const [call, ...others] = last?.tools ?? [];
+const finalAnswer = view => conversationMessages(view).filter(message => message.type === 'assistant' && !message.streaming).at(-1);
+
+// The whole conversation as a view. view() holds only a window over the newest entries (50 to 100), and a worker with
+// heads can have submitted, and been reviewed, before it: the older entries are paged in (review-pr93, pi da09a258,
+// 2026-12-11).
+export async function wholeView(client) {
+  const view = await client.view();
+  if (view.before === undefined) return view;
+  // A continued scan's cursor does not keep maxEntryId, so the paging stops at the window itself.
+  const older = [];
+  let page = await client.entries({ maxEntryId: view.before, order: 'ascending', limit: 200 });
+  for (;;) {
+    const items = page.items.filter(entry => entry.id <= view.before);
+    older.push(...items);
+    if (!page.next || items.length < page.items.length) break;
+    page = await client.entries({ cursor: page.next, limit: 200 });
+  }
+  if (older.at(-1)?.id !== view.before) throw new Error(`Could not page in the entries before the view (up to ${view.before}).`);
+  const { before: _before, ...rest } = view;
+  return { ...rest, entries: [...older, ...view.entries] };
+}
+
+function submitted(view, reviewed) {
+  if (reviewed) {
+    // With heads the worker ends on text after its submission (see workers.mjs): the last successful submission
+    // made on its own counts.
+    const answers = conversationMessages(view).filter(message => message.type === 'assistant' && !message.streaming);
+    if (answers.at(-1)?.tools?.length) throw new WorkerFailure(`Worker with heads did not end on a text answer after ${SUBMIT}.`);
+    const step = answers.findLast(message => message.tools?.some(tool => tool.name === SUBMIT && tool.result && !tool.result.isError));
+    if (!step || step.tools.length !== 1) throw new WorkerFailure(`Worker with heads made no successful ${SUBMIT} call on its own.`);
+    return step.tools[0].args;
+  }
+  const [call, ...others] = finalAnswer(view)?.tools ?? [];
   if (call?.name !== SUBMIT || others.length || !call.result || call.result.isError) {
     throw new WorkerFailure(`Worker finished without a final step consisting of one successful ${SUBMIT} call.`);
   }
@@ -101,7 +132,20 @@ export async function job(run, { namespace, descriptor, key }) {
     }
     // A `length` stop can settle as done with no text (withastro/flue#963): that is no answer, not an empty one.
     if (descriptor.schema === null && !reply.text?.trim()) throw new WorkerFailure('Worker finished without a text answer.');
-    job.result = JSON.parse(json(descriptor.schema === null ? reply.text : submitted(await client.view())));
+    const view = descriptor.heads.length ? await wholeView(client) : descriptor.schema === null ? null : await client.view();
+    job.result = JSON.parse(json(descriptor.schema === null ? reply.text : submitted(view, descriptor.heads.length > 0)));
+    // Every head check becomes a head-check event. The final answer counts as checked only if a review of it has
+    // a head that ran; otherwise (every check failed, or none ran) the run lists it as unchecked and exits 2.
+    if (descriptor.heads.length) {
+      const answer = finalAnswer(view)?.entryId;
+      const reviews = readReviews(view.entries);
+      for (const { answer: checked, round, unresolved, heads } of reviews) {
+        for (const { head, outcome, findings, errorKind, error } of heads) {
+          run.emit({ type: 'head-check', id, head, round, answer: checked, outcome, findings, unresolved, errorKind, error });
+        }
+      }
+      job.unchecked = !reviews.some(review => review.answer === answer && review.heads.some(head => head.outcome !== 'failed'));
+    }
     if (job.workspace) job.artifact = await collect(job.workspace.cwd, job.workspace.commit, join(run.dir, `${id}.patch`));
     job.status = 'completed';
     await run.persist();

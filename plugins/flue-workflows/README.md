@@ -10,8 +10,9 @@ runs the workers. No supervisor model, workflow catalog or prescribed phases.
   off, and working directory. Custom tools and Flue hooks in `worker.mjs`.
 - Parallel barriers, overlapping per-item pipelines and child programs.
 - Independent Git copies for parallel edits, retained as reviewable patches.
-- Review heads are not available on Flue 3 yet; they will come back through
-  pi-hydra's Flue entry ([Review heads](skills/flue-workflows/references/api.md#review-heads)).
+- Optional review heads ([pi-hydra](https://github.com/pandysp/pi-hydra)) that check
+  a worker's answer before it is returned; Anthropic models only
+  ([Review heads](skills/flue-workflows/references/api.md#review-heads)).
 - Explicit authentication, a pinned program and runtime per run, a journal,
   `inspect`, `cancel` and `resume` with keyed reuse of finished workers.
 
@@ -103,3 +104,15 @@ via `--auth pi`, from a fresh `setup.mjs` install:
 Hard kills, `SIGTERM`, deadlines across a crash, a kill during a tool call and
 100 workers under a 256 open-file limit are covered by the automated real-Flue
 suite, not these trials.
+
+2026-12-11, macOS, Node 26.14, Flue 3.0.0-beta.3 and pi-hydra 0.2.0, with
+`anthropic/claude-opus-5-5` via `--auth pi`, from a fresh `setup.mjs` install
+(pi session da09a258):
+
+- Review heads: a worker told to report a `multiply` tool's result, which was
+  off by 9, submitted the wrong product; an `arithmetic` judge head reported it
+  (round 0), the worker submitted again, and the head found nothing (round 1).
+  The run returned the correct product, with no `unchecked` answers. A text
+  worker with the same head and a worker without heads completed too.
+- A run hard-killed while pending under 0.4.1 finished after `setup.mjs`
+  installed 0.5.0 beside it: `resume` used the run's own 0.4.1 runtime.
