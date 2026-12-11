@@ -13,7 +13,7 @@ const SAME_PROCESS_MS = 10_000;
 // dies abruptly cannot stop them, so their pids are journaled at spawn and a
 // later attempt refuses to start while one of those groups is still alive.
 // This relies on Flue's local sandbox spawning `[shell, '-c', command]` with
-// `detached: true` (Pi's NodeExecutionEnv under @flue/runtime 3.0.0-beta.1);
+// `detached: true` (Pi's NodeExecutionEnv under @flue/runtime 3.0.0-beta.3);
 // commands.test.mjs fails if that changes.
 //
 // Pi kills a command's group only on abort or timeout, so a child left behind by a
