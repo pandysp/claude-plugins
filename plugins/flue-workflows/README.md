@@ -91,6 +91,15 @@ subscription):
   `verify.mjs` passed, including the record only the `text_facts` tool writes.
 - No token appeared in any run file.
 
+2026-12-11, macOS, Node 26.14, Flue 3.0.0-beta.3, with `anthropic/claude-opus-5-5`
+via `--auth pi`, from a fresh `setup.mjs` install:
+
+- The coding example: `verify.mjs` reported `complete`; `resume` reused all workers.
+- A run hard-killed while pending under 0.4.0 (Flue 3.0.0-beta.1) finished after
+  `setup.mjs` installed 0.4.1 beside it: `resume` used the run's own beta.1
+  runtime, and `verify.mjs` reported `complete`.
+- A small deep-research job finished with all 7 workers completed.
+
 Hard kills, `SIGTERM`, deadlines across a crash, a kill during a tool call and
 100 workers under a 256 open-file limit are covered by the automated real-Flue
 suite, not these trials.
