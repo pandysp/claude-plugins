@@ -429,6 +429,22 @@
       }
     },
     {
+      "name": "hammerspoon-alert",
+      "description": "Show a one-time banner at the bottom of a Mac screen, with an optional Notification Center action to open a finished file.",
+      "source": "./plugins/hammerspoon-alert",
+      "category": "tooling",
+      "keywords": [
+        "macos",
+        "hammerspoon",
+        "notifications",
+        "banner",
+        "ssh"
+      ],
+      "author": {
+        "name": "Andreas Spannagel"
+      }
+    },
+    {
       "name": "transcribe",
       "description": "Turn recordings into speaker-labelled markdown notes with AssemblyAI: language detected, EU processing, paid work never repeated, notes never overwritten.",
       "source": "./plugins/transcribe",

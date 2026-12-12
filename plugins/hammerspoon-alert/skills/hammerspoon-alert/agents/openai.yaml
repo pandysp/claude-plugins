@@ -1,0 +1,5 @@
+# Codex, 2026-12-12 21:46 UTC
+interface:
+  display_name: "Hammerspoon Alert"
+  short_description: "Show a fading mint banner at the bottom of a Mac screen"
+  default_prompt: "Use $hammerspoon-alert:hammerspoon-alert to notify me on this Mac when the export is ready."

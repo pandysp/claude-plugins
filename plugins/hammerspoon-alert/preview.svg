@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="128" viewBox="0 0 760 128" role="img" aria-labelledby="title">
+  <!-- Codex, 2026-12-12 21:47 UTC -->
+  <title id="title">Bottom banner on a Mac. Export complete. The video is in Downloads.</title>
+  <defs>
+    <linearGradient id="night" x2="1" y2="0.5">
+      <stop stop-color="#13202d"/>
+      <stop offset="0.55" stop-color="#1b4754"/>
+      <stop offset="1" stop-color="#204248"/>
+    </linearGradient>
+    <linearGradient id="ridge" x1="0.1" x2="0.9" y2="0.2">
+      <stop stop-color="#296075"/>
+      <stop offset="0.58" stop-color="#5aaca7"/>
+      <stop offset="1" stop-color="#2c7779"/>
+    </linearGradient>
+    <clipPath id="desktop"><rect width="760" height="128" rx="8"/></clipPath>
+  </defs>
+  <g clip-path="url(#desktop)">
+    <rect width="760" height="128" fill="url(#night)"/>
+    <path d="M0 64 Q90 9 250 40 T590 34 T840 25 V128 H0Z" fill="url(#ridge)" opacity=".7"/>
+    <path d="M0 30 C140 18 305 114 454 75 S665 6 760 68 V128 H0Z" fill="#104050" opacity=".8"/>
+    <path d="M0 87 Q80 17 268 86 T598 90 T760 55 V128 H0Z" fill="#0d2735" opacity=".9"/>
+    <rect x="186.5" y="82.5" width="387" height="45" rx="14" fill="#08131c" fill-opacity=".94" stroke="#5cf5c9" stroke-opacity=".7"/>
+    <text x="380" y="110.5" fill="#fff" text-anchor="middle" xml:space="preserve"
+          font-family="-apple-system, Helvetica, sans-serif" font-size="16" textLength="361" lengthAdjust="spacingAndGlyphs">♫   Export complete  ·  The video is in Downloads.</text>
+  </g>
+</svg>
