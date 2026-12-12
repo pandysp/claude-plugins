@@ -13,7 +13,7 @@ Get a quiet notice at the bottom of your Mac screen when a task finishes. Keep t
 | Codex | `codex plugin add hammerspoon-alert@pandysp` | `$hammerspoon-alert:hammerspoon-alert` |
 | Pi | `pi install git:github.com/pandysp/claude-plugins` | `/skill:hammerspoon-alert` |
 
-For a first install, [add the marketplace for your host](../../README.md). Pi installs the collection as one package. Open a fresh session after installing.
+For a first install, [add the marketplace for Claude Code or Codex](https://github.com/pandysp/claude-plugins#claude-code-installation). Pi installs the collection as one package. Open a fresh session after installing.
 
 On the receiving Mac, start [Hammerspoon](https://www.hammerspoon.org/) and load [`hs.ipc`](https://www.hammerspoon.org/docs/hs.ipc.html) in your Hammerspoon configuration. If needed, add `require("hs.ipc")` to `~/.hammerspoon/init.lua` and reload the configuration. The helper looks for `hs` on the standard Homebrew paths and inside the application bundle. The sender needs Python 3.8 or later. No Python packages are required.
 
