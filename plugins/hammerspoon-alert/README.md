@@ -1,5 +1,6 @@
 # Hammerspoon Alert
 <!-- Codex, 2026-12-12 21:46 UTC -->
+<!-- Codex, 2026-12-12 22:52 UTC · 0.1.1 delivery behavior -->
 
 Get a quiet notice at the bottom of your Mac screen when a task finishes. Keep typing in the app you already have open. For a finished file, you can also get a macOS notification that opens it on click.
 
@@ -41,10 +42,12 @@ python3 skills/hammerspoon-alert/scripts/alert.py --target laptop --expect-host 
 
 The [Hammerspoon banner](https://www.hammerspoon.org/docs/hs.alert.html) fades in over 120 ms and fades out over 300 ms. It stays for nine seconds by default. Set `--seconds` to a number from 2 to 30. The banner is silent and has no click action.
 
-With `--title`, the helper also sends a [native notification](https://www.hammerspoon.org/docs/hs.notify.html). Allow Hammerspoon notifications in macOS. Your notification style and Focus settings determine whether a pop-up or a button appears. Use `--sound` for the default notification sound. A locked screen skips the custom banner.
+With `--title`, the helper also sends a [native notification](https://www.hammerspoon.org/docs/hs.notify.html). Allow Hammerspoon notifications in macOS. Your notification style and Focus settings determine whether a pop-up or a button appears. Use `--sound` for the default notification sound. On a locked Mac, the helper skips all banner checks and sends only the native notice. Without `--title`, it reports that the screen is locked and exits.
 
 A file opens on the receiving Mac only after a click on the native notification or its action. The helper checks the device and inode again before opening it. The file action expires after an hour. Hammerspoon withdraws the notification when its timer runs. Sleep may delay removal. A reload ends the click handler immediately and may leave the old notice in Notification Center.
 
-The command reports banner registration and native delivery separately. It checks the current notification by its unique identifier and never resends it while waiting. The banner placement check uses Hammerspoon's live alert list, tested with Hammerspoon 1.1.1.
+The command reports banner registration and native delivery separately. It checks the current notification by its unique identifier and never resends it while waiting. A timed-out send has an unknown outcome. Check the receiving Mac before trying again. Only delivery lookups are retried, with up to three six-second attempts.
+
+The banner uses its own font and color, leaving the global text style alone. The helper checks the actual frame against the screen and removes a clipped banner. The placement check uses Hammerspoon's live alert list, tested with Hammerspoon 1.1.1.
 
 See the [skill instructions](skills/hammerspoon-alert/SKILL.md) for the receipt fields. Run the offline tests with `python3 -m unittest discover -s test -v` and `lua test/banner.lua` from this directory.

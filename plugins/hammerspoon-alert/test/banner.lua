@@ -1,4 +1,5 @@
 -- Codex, 2026-12-12 21:48 UTC
+-- Codex, 2026-12-12 22:50 UTC | Native-only delivery, inherited styles and actual bounds
 -- Run the sender's Lua against an isolated desktop. No GUI, notification or file is opened.
 local run = assert(loadfile(arg[1] or "skills/hammerspoon-alert/scripts/banner.lua"))
 local path = os.getenv("HOME") .. "/Downloads/sample.mp4"
@@ -124,4 +125,44 @@ assert(pending.note.withdrawn and not _G[hidden.tag] and not next(callbacks))
 fail = true
 assert(send().error and not next(callbacks) and not _G["hs_alert_"..serial])
 assert(opened==2)
+
+-- A locked Mac never needs a drawing surface, even for long messages.
+fail = false
+local oldScreen, oldAlert, oldDrawing = hs.screen, hs.alert, hs.drawing
+hs.screen, hs.alert, hs.drawing = nil, nil, nil
+local native = {message=string.rep("x",115), detail="Ready", title="Export", check=true}
+local sent = count
+local trial = request(native)
+assert(trial.preflight and trial.locked and not trial.banner_active and count==sent)
+native.check=false
+local receipt = request(native)
+assert(receipt.locked and receipt.tag and not receipt.banner_active and count==sent+1)
+_G[receipt.tag].expiry.fire()
+assert(not next(callbacks))
+assert(request({message="Ready", title="Export", file="~/missing"}).error and count==sent+1)
+hs.screen, hs.alert, hs.drawing = oldScreen, oldAlert, oldDrawing
+locked=false
+
+-- hs.alert merges defaultStyle shallowly. The per-call style must own
+-- its font and color, and a bad frame must never count as a visible hit.
+local draw = hs.alert.show
+local default = {color={white=0.8}}
+local clipped, closed = false, nil
+hs.alert.show = function(msg, style, monitor, duration)
+    local text = style.textStyle or default
+    assert(text~=default and text.font.name==".AppleSystemUIFont" and text.font.size==16)
+    assert(text.color.white==1 and text.color.alpha==1)
+    local id = draw(msg,style,monitor,duration)
+    if clipped then visible[#visible].frame={x=-1160,y=762,w=1200,h=46} end
+    return id
+end
+hs.alert.closeSpecific = function(id)
+    assert(id==visible[#visible].UUID)
+    closed=id
+end
+assert(request({message="Ready",seconds=9}).banner_active)
+assert(not closed and not default.font)
+clipped=true
+local overflow = request({message="Ready",seconds=9})
+assert(not overflow.error and not overflow.banner_active and overflow.frame_fits==false and closed)
 print("Passed desktop checks for fit, geometry, clicks, delivery identity, locked screens, replacement, expiry and failed delivery.")

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # Codex, 2026-12-12 21:44 UTC
+# Codex, 2026-12-12 22:51 UTC | Bound lookups and keep timeout diagnostics private.
 """Send one bottom banner to a Mac with a running Hammerspoon session."""
 import argparse
 import base64
@@ -53,7 +54,8 @@ def invoke(command, options):
     encoded = base64.b64encode(payload).decode("ascii")
     source = "local opts = hs.json.decode(hs.base64.decode('" + encoded + "'))\n"
     source += SCRIPT.read_text(encoding="utf-8")
-    result = subprocess.run(command, input=source, capture_output=True, text=True, timeout=16)
+    timeout = 6 if "status" in options else 16
+    result = subprocess.run(command, input=source, capture_output=True, text=True, timeout=timeout)
     records = [line[len(PREFIX):] for line in result.stdout.splitlines() if line.startswith(PREFIX)]
     if result.returncode or len(records) != 1:
         # A shell error can contain local paths or parts of the payload.
@@ -61,6 +63,10 @@ def invoke(command, options):
                        "Hammerspoon is not running"):
             if reason in result.stderr.splitlines():
                 raise RuntimeError(reason)
+        # SSH and hs.ipc can time out before the subprocess deadline.
+        if not records and re.search(r"\b(?:timed out|(?:send|receive) timeout)\b",
+                                     result.stderr + "\n" + result.stdout, re.IGNORECASE):
+            raise TimeoutError("Transport timed out")
         raise RuntimeError(f"No unique Hammerspoon receipt (exit {result.returncode}). Check SSH and hs.ipc.")
     receipt = json.loads(records[0])
     if not isinstance(receipt, dict):
@@ -99,11 +105,32 @@ def parse_args(argv):
     return args
 
 
+def confirm_delivery(command, tag):
+    # Only look up the original notification. Allow at most three six-second calls.
+    reason = "Native delivery unconfirmed."
+    for delay in (0.25, 0.6, 1.2):
+        time.sleep(delay)
+        try:
+            status = invoke(command, {"status": tag})
+        except (TimeoutError, subprocess.TimeoutExpired):
+            reason = "Native delivery unconfirmed. Status lookup timed out."
+            continue
+        if status["delivered"] or status["activated"] or status["in_center"]:
+            return status
+    raise RuntimeError(reason + " Do not resend.")
+
+
 def main(argv=None):
     args = parse_args(argv)
     command = destination(args.target, args.expect_host)
     values = {k: v for k, v in vars(args).items() if v is not None and k not in ("target", "expect_host")}
-    receipt = invoke(command, values)
+    try:
+        receipt = invoke(command, values)
+    except (TimeoutError, subprocess.TimeoutExpired):
+        # TimeoutExpired includes the full command, including both hostnames.
+        if args.check:
+            raise RuntimeError("Preflight timed out. No notification was requested.") from None
+        raise RuntimeError("Send timed out. Delivery is unknown. Do not resend.") from None
     tag = receipt.pop("tag", None)
     print(json.dumps(receipt), flush=True)
     if receipt["preflight"] != args.check or receipt["native"] != bool(args.title):
@@ -113,15 +140,7 @@ def main(argv=None):
     if args.title:
         if not tag:
             raise RuntimeError("Missing notification identifier")
-        # Only the first call can send. Later calls look up that exact notification.
-        for delay in (0.25, 0.6, 1.2):
-            time.sleep(delay)
-            status = invoke(command, {"status": tag})
-            if status["delivered"] or status["activated"] or status["in_center"]:
-                print(json.dumps(status), flush=True)
-                break
-        else:
-            raise RuntimeError("Notification Center delivery unconfirmed. Do not duplicate the banner.")
+        print(json.dumps(confirm_delivery(command, tag)), flush=True)
     if not receipt["banner_active"] and not (receipt["locked"] and args.title):
         raise RuntimeError("Bottom banner unconfirmed. Check the first receipt before retrying.")
 
@@ -129,5 +148,5 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, KeyError) as error:
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
         sys.exit("Hammerspoon alert unconfirmed. " + str(error))
