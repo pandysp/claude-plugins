@@ -1,6 +1,6 @@
 {
   "name": "hammerspoon-alert",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Show a one-time banner at the bottom of a Mac screen, with an optional Notification Center action to open a finished file.",
   "skills": "./skills/"
 }

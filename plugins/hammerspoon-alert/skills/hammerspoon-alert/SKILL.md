@@ -3,6 +3,7 @@ name: hammerspoon-alert
 description: Show a one-time banner at the bottom of a Mac screen using Hammerspoon when the user asks for an on-screen alert or a Mac completion notification. Supports a second Mac over SSH and an optional Notification Center action to open a finished file.
 ---
 <!-- Codex, 2026-12-12 21:46 UTC -->
+<!-- Codex, 2026-12-12 22:52 UTC · 0.1.1 receipts -->
 
 # Hammerspoon Alert
 
@@ -33,7 +34,8 @@ python3 scripts/alert.py --target laptop \
 
 ## Read the result
 
-- `preflight` means a silent check. A locked Mac can receive the native notice only.
+- `preflight` means a silent check. A locked Mac can receive the native notice only. With `--title` the helper still checks any file and skips the display checks while locked.
+- `frame_fits` describes the measured banner on screen. If false, the helper removed the clipped banner. Check the native receipt separately.
 - `banner_active` means Hammerspoon registered the timed banner at bottom center. It cannot confirm that a person saw it.
 - `delivered`, `in_center`, `presented` and `activated` describe the native notification separately. A delivered notice may appear only in Notification Center.
 - Report partial success precisely. A timeout after sending can leave the outcome unknown. Avoid sending a duplicate.

@@ -1,4 +1,5 @@
 # Codex, 2026-12-12 21:47 UTC
+# Codex, 2026-12-12 22:50 UTC | Timeout handling
 """Exercise the sender without a network or desktop session."""
 import base64
 import contextlib
@@ -81,6 +82,40 @@ class AlertTest(unittest.TestCase):
                 self.assertEqual(requests[0]["message"], "Finished")
                 self.assertEqual(requests[1:], [{"status": first["tag"]}] * len(replies))
                 self.assertNotIn(first["tag"], self.out.getvalue())
+
+    def test_send_and_preflight_timeouts_omit_the_command_and_never_repeat(self):
+        private = alert.destination("private-alias", "private-host")
+        for flags, expected in [(["--check"], "Preflight timed out"), ([], "Do not resend")]:
+            with self.subTest(flags=flags), patch.object(
+                subprocess, "run", side_effect=subprocess.TimeoutExpired(private, 16)
+            ) as run, self.assertRaisesRegex(RuntimeError, expected) as caught:
+                alert.main(["--target", "private-alias", "--expect-host", "private-host", *flags, "Ready"])
+            run.assert_called_once()
+            for value in ("private-alias", "private-host", "ClearAllForwardings", "Hammerspoon is not running"):
+                self.assertNotIn(value, str(caught.exception))
+
+    def test_only_status_lookups_can_retry_after_timeout(self):
+        def result(**fields):
+            return subprocess.CompletedProcess([], 0, "ALERT_RECEIPT " + json.dumps(fields), "")
+
+        first = result(preflight=False, native=True, locked=False, banner_active=True, tag="hs_alert_1")
+        timeout = subprocess.TimeoutExpired(["private-host"], 6)
+        ssh_timeout = subprocess.CompletedProcess([], 255, "", "ssh: connect to host private-host: Operation timed out")
+        ipc_timeout = subprocess.CompletedProcess([], 1, "", "receive timeout")
+        success = result(delivered=True, activated=False, in_center=True)
+        for replies in ([timeout, success], [ssh_timeout, ipc_timeout, success], [timeout] * 3):
+            with patch.object(subprocess, "run", side_effect=[first, *replies]) as run, \
+                    patch.object(alert.time, "sleep"):
+                if success in replies:
+                    alert.main(["--target", "local", "--title", "Done", "Ready"])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "timed out.*Do not resend"):
+                        alert.main(["--target", "local", "--title", "Done", "Ready"])
+                sent = [json.loads(base64.b64decode(c.kwargs["input"].split("'")[1])) for c in run.call_args_list]
+                self.assertEqual(sent[0]["message"], "Ready")
+                self.assertEqual(sent[1:], [{"status": "hs_alert_1"}] * len(replies))
+                self.assertLessEqual(sum(c.kwargs["timeout"] for c in run.call_args_list[1:]), 18)
+                self.assertNotIn("private-host", self.out.getvalue())
 
     def test_diagnostics_do_not_repeat_untrusted_output(self):
         reply = subprocess.CompletedProcess([], 255, "", "connection closed for example-private-profile")

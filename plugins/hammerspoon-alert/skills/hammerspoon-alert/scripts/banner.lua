@@ -1,10 +1,13 @@
 -- Codex, 2026-12-12 21:45 UTC
+-- Codex, 2026-12-12 22:51 UTC | Keep native delivery independent of the display.
 -- The Python helper provides opts as decoded JSON. Nothing is added to init.lua.
+local font = {name=".AppleSystemUIFont", size=16}
 local style = {
     atScreenEdge = 2, strokeWidth = 1, padding = 13, radius = 14,
     strokeColor = {red=0.36, green=0.96, blue=0.79, alpha=0.7},
     fillColor = {red=0.031, green=0.075, blue=0.11, alpha=0.94},
-    textColor = {white=1, alpha=1}, textSize = 16, textFont = ".AppleSystemUIFont",
+    -- hs.alert shallow-copies defaultStyle and fills missing fields in textStyle.
+    textStyle = {font=font, color={white=1, alpha=1}},
     fadeInDuration = 0.12, fadeOutDuration = 0.30,
 }
 
@@ -82,18 +85,22 @@ end
 
 local function show()
     if opts.status then return status(opts.status) end
-    local screen = assert(hs.screen.mainScreen(), "No active screen")
-    local frame = screen:fullFrame()
     local session = assert(hs.caffeinate.sessionProperties(), "No desktop session")
     local info = {
         preflight = opts.check, locked = session.CGSSessionScreenIsLocked or false,
         native = opts.title ~= nil, file_checked = opts.file ~= nil, banner_active = false,
     }
-    assert(not info.locked or info.native, "Screen locked. No banner sent.")
-    local size = hs.drawing.getTextDrawingSize(opts.message, {font=style.textFont, size=style.textSize})
-    info.banner_width = math.ceil(size.w) + 2 * style.padding + style.strokeWidth
-    assert(info.banner_width <= frame.w - 24, "Banner too wide. Shorten it or move details to --detail.")
-    assert(type(hs.alert._visibleAlerts) == "table", "This Hammerspoon version cannot verify a banner")
+    local screen, frame
+    if info.locked then
+        assert(info.native, "Screen locked. No banner sent.")
+    else
+        screen = assert(hs.screen.mainScreen(), "No active screen")
+        frame = screen:fullFrame()
+        local size = hs.drawing.getTextDrawingSize(opts.message, {font=font.name, size=font.size})
+        info.banner_width = math.ceil(size.w) + 2 * style.padding + style.strokeWidth
+        assert(info.banner_width <= frame.w - 24, "Banner too wide. Shorten it or move details to --detail.")
+        assert(type(hs.alert._visibleAlerts) == "table", "This Hammerspoon version cannot verify a banner")
+    end
     if info.native then
         assert(type(hs.notify.new) == "function" and type(hs.notify.deliveredNotifications) == "function",
                "Notification Center is unavailable")
@@ -109,7 +116,11 @@ local function show()
                 local box = entry.frame
                 info.bottom = math.abs(box.y + box.h - frame.y - frame.h) < 1
                 info.centered = math.abs(box.x + box.w/2 - frame.x - frame.w/2) < 1
-                info.banner_active = info.bottom and info.centered and #entry.drawings == 2 and entry.timer:running()
+                info.frame_fits = box.x >= frame.x and box.y >= frame.y
+                    and box.x + box.w <= frame.x + frame.w and box.y + box.h <= frame.y + frame.h
+                if not info.frame_fits then hs.alert.closeSpecific(id, 0) end
+                info.banner_active = info.frame_fits and info.bottom and info.centered
+                    and #entry.drawings == 2 and entry.timer:running()
                 break
             end
         end
