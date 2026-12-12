@@ -380,6 +380,21 @@
       "category": "Productivity"
     },
     {
+      "name": "hammerspoon-alert",
+      "interface": {
+        "displayName": "Hammerspoon Alert"
+      },
+      "source": {
+        "source": "local",
+        "path": "./plugins/hammerspoon-alert"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
       "name": "transcribe",
       "interface": {
         "displayName": "Transcribe"

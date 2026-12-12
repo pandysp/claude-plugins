@@ -27,6 +27,16 @@ jobs:
       - name: Validate plugins
         run: ruby scripts/validate.rb
 
+      - name: Test Hammerspoon alerts offline
+        working-directory: plugins/hammerspoon-alert
+        run: |
+          python3 -m unittest discover -s test -v
+          if ! command -v lua5.4 >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends lua5.4
+          fi
+          lua5.4 test/banner.lua
+
       - name: Test the transcribe script offline
         run: python3 -m unittest discover -s plugins/transcribe/test -v
 

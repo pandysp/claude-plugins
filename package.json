@@ -25,6 +25,7 @@
       "plugins/excalidraw/skills/excalidraw",
       "plugins/explore/skills/explore",
       "plugins/flue-workflows/skills/flue-workflows",
+      "plugins/hammerspoon-alert/skills/hammerspoon-alert",
       "plugins/handoff/skills/handoff",
       "plugins/manage-agents/skills/manage-agents",
       "plugins/plain-language/skills/plain-language",

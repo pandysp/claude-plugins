@@ -1,0 +1,10 @@
+{
+  "name": "hammerspoon-alert",
+  "description": "Show a one-time banner at the bottom of a Mac screen, with an optional Notification Center action to open a finished file.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Andreas Spannagel"
+  },
+  "homepage": "https://github.com/pandysp/claude-plugins",
+  "license": "MIT"
+}

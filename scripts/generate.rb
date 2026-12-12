@@ -48,6 +48,7 @@ module HostPackages
     "excalidraw" => { codex: true, pi: true },
     "explore" => { codex: true, pi: true },
     "flue-workflows" => { codex: true, pi: true },
+    "hammerspoon-alert" => { codex: true, pi: true },
     "handoff" => { codex: true, pi: true },
     "manage-agents" => { codex: true, pi: true },
     "plain-language" => { codex: true, pi: true },
