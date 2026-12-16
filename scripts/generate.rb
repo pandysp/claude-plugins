@@ -44,7 +44,6 @@ module HostPackages
     },
     "design-options" => { codex: true, pi: true },
     "deep-research" => { codex: true, pi: true },
-    "drive-browser" => { codex: true, pi: true },
     "excalidraw" => { codex: true, pi: true },
     "explore" => { codex: true, pi: true },
     "flue-workflows" => { codex: true, pi: true },
