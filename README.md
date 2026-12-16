@@ -86,7 +86,6 @@ the update command above, then restart Pi to load changed skills.
 | [worktrunk-hook](./plugins/worktrunk-hook) | Tooling | no | no | Route Claude Code's auto-created git worktrees through worktrunk so sessions inherit project hooks |
 | [cc-hydra](./plugins/cc-hydra) | Tooling | no | no | Heads that reread the main assistant's conversation from the prompt cache and send it short messages while it works (a Claude Code mod, after pi-hydra) |
 | [cc-minimal-tools](./plugins/cc-minimal-tools) | Tooling | no | no | Fold each turn's tool calls into one live-counting line that shows only the running call (a Claude Code mod) |
-| [drive-browser](./plugins/drive-browser) | Tooling | yes | yes | Drive a browser with Playwright. Resilient locators for your own app, a vision loop for opaque sites |
 | [excalidraw](./plugins/excalidraw) | Tooling | yes | yes | Draw diagrams and sketches with Excalidraw in an Obsidian vault, and check each one with a screenshot |
 | [classify-with-jev](./plugins/classify-with-jev) | Tooling | no | yes | Classify, label or score many items, or get a fast first feeling about any question, with TypeSafe's Jev classifier from Pi's codemode |
 | [hammerspoon-alert](./plugins/hammerspoon-alert) | Tooling | yes | yes | Show a fading banner on a Mac and let the user open a finished file from Notification Center |
